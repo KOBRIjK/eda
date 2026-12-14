@@ -1,0 +1,36 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<form class="inputs search" method="get">
+  {% set hint = 'Название или место хранения' if view == 'stock' else 'Название блюда' %}
+  <input type="search" name="q" placeholder="{{ hint }}" aria-label="{{ hint }}" maxlength="120" value="{{ query }}">
+  <button>{{ icon('search') }} Найти</button>
+  {% if query %}<a href="/account/{{ view }}">Сбросить</a>{% endif %}
+</form>
+<section class="box">
+{% for r in rows %}
+  {% if view == 'stock' %}
+  <div class="row item">
+    <div class="grow"><h3>{{ r.name }}</h3>
+      <p>{{ r.location }}{% if r.expires_on %} · До {{ r.expires_on }}{% endif %}</p>
+      {% if r.note %}<p>{{ r.note }}</p>{% endif %}
+    </div>
+    <b>{% if r.quantity is none %}Остаток неизвестен{% else %}{{ r.quantity }} {{ {'g':'г','ml':'мл','pcs':'шт.','pack':'уп.'}.get(r.unit,r.unit) }}{% endif %}</b>
+  </div>
+  {% else %}
+  <details class="item"><summary class="row">
+    <div class="grow"><h3>{{ r.name }}</h3><p>{{ r.meal }} {{ r.date.strftime('%d.%m.%Y') if r.date else '' }}</p></div>
+    <b>{{ r.grams|string + ' г' if r.grams is not none else 'Масса неизвестна' }}</b>{{ icon('down') }}
+  </summary>
+  {% if r.note %}<p>{{ r.note }}</p>{% endif %}
+  <ul>{% for i in r.ingredients or [] %}<li>{{ i.name }}{% if i.grams %}, {{ i.grams }} г{% endif %} {{ i.note }}</li>
+      {% else %}<li>Состав не указан</li>{% endfor %}</ul></details>
+  {% endif %}
+{% else %}<p>{{ 'Ничего не найдено.' if query or page > 1 else ('Запасов для показа пока нет.' if view == 'stock' else 'Сохранённых блюд пока нет.') }}</p>{% endfor %}
+</section>
+{% if more or page > 1 %}<div class="pages">
+  {% if page > 1 %}<a class="light" href="?q={{ query|urlencode }}&amp;p={{ page-1 }}">Назад</a>{% endif %}
+  {{ page }}
+  {% if more %}<a class="light" href="?q={{ query|urlencode }}&amp;p={{ page+1 }}">Далее</a>{% endif %}
+</div>{% endif %}
+{% endblock %}

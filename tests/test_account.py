@@ -7,10 +7,10 @@ import httpx
 import psycopg
 import pytest
 
-from account.setup import enable_account
-from account.web import SESSION
 from eda_access import create_app
-from fatsecret_connector.link import CALLBACK
+from website.backend.account import SESSION
+from website.backend.fatsecret import CALLBACK
+from website.backend.schema import enable_account
 from test_access import CONFIG, MAIL, access, database, offline_signer
 from test_personal import LINK, ORIGIN, OWNER, SCOPES, call, exercise, personal, response
 
@@ -84,9 +84,15 @@ def test_login_logout_and_scope(web):
     d = web
 
     async def check(client):
-        assert 'Войти в Eda' in await page(client)
+        html = await page(client)
+        assert 'Войти в Eda' in html and 'href="/account/style.css"' in html
         assert (await client.get('/account/')).status_code == 303
-        assert (await client.get('/account/style.css')).status_code == 200
+        css = await client.get('/account/style.css')
+        assert css.status_code == 200 and css.headers['content-type'].startswith('text/css')
+        assert css.content
+        for path in ('/account/templates/base.html', '/account/backend/account.py',
+                     '/website/frontend/templates/home.html', '/website/backend/schema.py'):
+            assert (await client.get(path)).status_code == 404
         assert (await client.post('/account/login')).status_code == 403
         await client.post('/account/login', headers={'Origin': ORIGIN})
         with patch('httpx.post') as exchange:

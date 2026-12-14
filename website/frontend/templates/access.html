@@ -1,0 +1,34 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<section class="box">
+  <h3>Пригласить друга</h3>
+  <p>Укажите подтверждённую почту друга. На первый вход у него будет 7 дней.</p>
+  <form method="post" action="/account/access" class="inputs">{{ fields('invite') }}
+    <input type="email" aria-label="Почта друга" name="email" maxlength="254" required placeholder="friend@example.com">
+    <button>Пригласить</button>
+  </form>
+  <p>Письмо не отправляется. Передайте другу адрес MCP <code>{{ resource }}</code> и ссылку на <a href="/account">личный кабинет</a>.</p>
+</section>
+<h2>Участники и приглашения</h2>
+<section class="box">
+{% for m in members %}
+  <div class="row member">
+    <div class="grow"><h3>{{ m.email }}</h3>
+    <p>{{ {'pending':'Вход до ' + m.until + ' МСК', 'expired':'Срок истёк','active':'Доступ открыт',
+           'revoked':'Доступ отозван','paused':'Доступ приостановлен','accepted':'Приглашение принято'}[m.state] }}</p></div>
+    {% if m.state == 'active' %}{{ member_action('pause',m.email,'Приостановить') }}
+    {% elif m.state == 'paused' %}{{ member_action('resume',m.email,'Восстановить') }}
+    {% elif m.state in ('expired','pending') %}{{ member_action('invite',m.email,'Продлить на 7 дней') }}{% endif %}
+    {% if m.state != 'revoked' %}
+    <details class="action"><summary class="light">Отозвать {{ icon('down') }}</summary>
+      <form class="confirm" method="post" action="/account/access">{{ fields('revoke',m.email) }}
+        <p>Повторно пригласить {{ m.email }} будет нельзя. Данные участника сохранятся.</p>
+        <button class="danger" name="confirm" value="yes">Отозвать навсегда</button>
+      </form>
+    </details>
+    {% endif %}
+  </div>
+{% else %}<p>Вы ещё никого не пригласили.</p>{% endfor %}
+</section>
+{% endblock %}

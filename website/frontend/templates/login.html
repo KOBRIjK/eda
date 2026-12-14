@@ -1,0 +1,13 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<section class="login box">
+  <div>{{ art('stock') }}</div>
+  <h1>{{ titles[view] }}</h1>
+  <p>{% if view == 'login' %}Вход по приглашению. Используйте почту, на которую вам открыли доступ.
+  {% elif view == 'denied' %}Войдите снова с подтверждённой почтой. Если это не поможет, уточните у владельца, действует ли приглашение.
+  {% else %}Проверьте, сохранились ли изменения, прежде чем повторить действие.{% endif %}</p>
+  {% if view == 'error' %}<a class="btn" href="/account">В кабинет</a>
+  {% else %}<form method="post" action="/account/login"><button>Войти {{ icon('arrow') }}</button></form>{% endif %}
+</section>
+{% endblock %}
