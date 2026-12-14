@@ -8,7 +8,7 @@ COPY yandex-lavka-mcp /sources/lavka
 RUN pip install --no-cache-dir --no-deps /sources/fatsecret /sources/lavka \
     && groupadd --gid 10001 app && useradd --uid 10001 --gid app --create-home app \
     && mkdir -p /backups && chown app:app /backups
-COPY pantry-mcp/server.py pantry-mcp/migrate.py /app/pantry/
+COPY pantry-mcp/server.py pantry-mcp/migrate.py pantry-mcp/migrate_owner.py /app/pantry/
 COPY shared/eda_state.py shared/eda_users.py /app/
 COPY meals-mcp/server.py /app/meals/server.py
 USER app
