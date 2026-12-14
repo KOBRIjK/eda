@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 from uuid import uuid4
 
+import httpx
 import psycopg
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
@@ -96,6 +97,13 @@ def test_migration():
 
 async def smoke():
     for host, port, required, read_tool in [('meals', 8003, 'save_meals', 'meals_status'), ('pantry', 8002, 'receive_stock', 'pantry_status'), ('fatsecret', 8001, 'get_diary', None), ('lavka', 8000, 'checkout_preview', 'lavka_status')]:
+        if host == 'lavka' and os.environ.get('EDA_LAVKA_MODE') == 'owner':
+            async with httpx.AsyncClient() as client:
+                check = await client.post('http://lavka:8005/lavka/mcp',
+                                          json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
+                assert check.status_code == 401 and 'www-authenticate' in check.headers
+            print('MCP HTTP lavka: owner login required', flush=True)
+            continue
         async with streamable_http_client(f'http://{host}:{port}/mcp') as (read, write, _):
             async with ClientSession(read, write) as session:
                 await session.initialize()
@@ -114,7 +122,7 @@ if __name__ == '__main__':
     run('/tests/pantry/test_server.py')
     run('-m', 'pytest', '-q', '/tests/meals/test_server.py', '-p', 'no:cacheprovider')
     run('-m', 'pytest', '-q', '/tests/test_users.py', '/tests/test_access.py',
-        '/tests/test_personal.py', '/tests/test_account.py', '-p', 'no:cacheprovider', '--tb=short')
+        '/tests/test_personal.py', '/tests/test_account.py', '/tests/test_lavka_owner.py', '-p', 'no:cacheprovider', '--tb=short')
     test_migration()
     schema = 'startup_test_' + uuid4().hex
     dsn = os.environ['EDA_DATABASE_URL']
