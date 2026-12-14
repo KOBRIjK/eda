@@ -188,6 +188,10 @@ def main():
             if action == 'setup':
                 setup(c, os.environ['EDA_ACCESS_PASSWORD'])
                 result = 'ready'
+            elif action == 'enable-fatsecret':
+                from eda_fatsecret_setup import enable_fatsecret
+                enable_fatsecret(c, ROLE)
+                result = 'FatSecret ready'
             elif action == 'enable-data':
                 enable_data(c)
                 result = 'data ready'

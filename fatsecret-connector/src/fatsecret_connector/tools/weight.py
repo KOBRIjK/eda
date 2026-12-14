@@ -1,4 +1,5 @@
 """Weight history and validated, single-request weigh-ins."""
+from collections.abc import Callable
 import math
 import re
 from typing import Annotated
@@ -20,7 +21,7 @@ def weight_day(date: str) -> int:
 
 
 class WeightTools:
-    def __init__(self, client: FatSecretClient, defaults: WeightDefaults | None = None):
+    def __init__(self, client: FatSecretClient, defaults: WeightDefaults | Callable[[], WeightDefaults] | None = None):
         self.client = client
         self.defaults = defaults if defaults is not None else WeightDefaults()
 
@@ -46,10 +47,11 @@ class WeightTools:
         Send ONE write without automatic retries. After any error, the result may be
         unknown: call get_weights for this date before deciding whether to retry.
         """
+        defaults = self.defaults() if callable(self.defaults) else self.defaults
         if goal_weight_kg is None:
-            goal_weight_kg = self.defaults.goal_weight_kg
+            goal_weight_kg = defaults.goal_weight_kg
         if current_height_cm is None:
-            current_height_cm = self.defaults.current_height_cm
+            current_height_cm = defaults.current_height_cm
         params = {'date': weight_day(date)}
         for name, value in (('current_weight_kg', current_weight_kg),
                             ('goal_weight_kg', goal_weight_kg),
@@ -66,7 +68,7 @@ class WeightTools:
 
 
 def register_tools(server: FastMCP, client: FatSecretClient,
-                   defaults: WeightDefaults | None = None):
+                   defaults: WeightDefaults | Callable[[], WeightDefaults] | None = None):
     tools = WeightTools(client, defaults)
     server.add_tool(tools.get_weights, annotations=READ)
     server.add_tool(tools.update_weight, annotations=UPDATE)

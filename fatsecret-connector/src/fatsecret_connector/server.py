@@ -20,3 +20,19 @@ def create_server(client: FatSecretClient | None = None, *,
     diary.register_tools(server, client)
     weight.register_tools(server, client, settings.weight_defaults if settings is not None else None)
     return server
+
+
+def register_personal_tools(server: FastMCP, connect_url: str):
+    """Reuse the local validators and annotations with a request-scoped client."""
+    from .personal import PersonalClient
+    from .tools import READ
+
+    client = PersonalClient()
+    foods.register_tools(server, client)
+    diary.register_tools(server, client)
+    weight.register_tools(server, client, client.defaults)
+
+    @server.tool(annotations=READ)
+    def fatsecret_status() -> dict:
+        """Проверить привязку FatSecret. Для входа откройте connect_url в браузере. Не передавайте коды в чат."""
+        return client.status(connect_url)

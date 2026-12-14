@@ -19,7 +19,7 @@ class WeightDefaults(BaseModel):
 class Settings:
     consumer_key: str = field(repr=False)
     consumer_secret: str = field(repr=False)
-    token_file: Path
+    token_file: Path | None
     weight_defaults: WeightDefaults = field(default_factory=WeightDefaults, repr=False)
 
 
@@ -48,3 +48,16 @@ def load_settings(config_dir: str | Path | None = None) -> Settings:
         token_file=directory / '.tokens.json',
         weight_defaults=weight_defaults,
     )
+
+
+def profile_settings(state: dict) -> Settings:
+    """Only application credentials and the current profile's defaults, never local files."""
+    app = state.get('credentials')
+    if not isinstance(app, dict) or not all(isinstance(app.get(k), str) and app[k]
+                                           for k in ('consumer_key', 'consumer_secret')):
+        raise RuntimeError('FatSecret application is not configured')
+    try:
+        defaults = WeightDefaults.model_validate(state.get('defaults') or {})
+    except ValidationError:
+        raise RuntimeError('Invalid personal weight settings') from None
+    return Settings(app['consumer_key'], app['consumer_secret'], None, defaults)
