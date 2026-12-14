@@ -14,6 +14,10 @@ from psycopg.conninfo import make_conninfo
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from fatsecret_connector.link import BrowserLink, LinkSettings
+from fatsecret_connector.personal import SCOPE as FATSECRET_SCOPE, personal_access
+from fatsecret_connector.server import INSTRUCTIONS, register_personal_tools
+
 from eda_invites import ROLE, https_url, normalize_email
 from eda_users import as_user
 
@@ -36,18 +40,22 @@ class Settings:
 
 
 class Access:
-    def __init__(self, app, settings, admit, data_dsn):
+    def __init__(self, app, settings, admit, data_dsn, link):
         self.data_dsn = data_dsn
         self.scopes = [SCOPE, DATA_SCOPE] if data_dsn else [SCOPE]
         self.app = app
         self.settings = settings
         self.admit = admit
         self.origin = settings.resource.removesuffix('/mcp')
+        self.link = BrowserLink(self, link) if link else None
+        self.required = set(self.scopes)
+        if self.link:
+            self.scopes.append(FATSECRET_SCOPE)
         required = ' '.join(self.scopes)
         self.challenge = f'Bearer resource_metadata="{self.origin}{METADATA}/mcp", scope="{required}"'
         self.keys = jwt.PyJWKClient(settings.jwks, timeout=5, lifespan=300)
 
-    def verify(self, token):
+    def verify(self, token, *, browser_client=None):
         header = jwt.get_unverified_header(token)
         kid = header.get('kid')
         if (header.get('alg') != 'RS256' or header.get('typ') not in ('at+jwt', 'application/at+jwt')
@@ -59,11 +67,14 @@ class Access:
                             options={'require': ['exp', 'iat', 'iss', 'aud', 'sub', 'client_id']})
         if not isinstance(claims['sub'], str) or not 1 <= len(claims['sub'].strip()) <= 512:
             raise ValueError('Invalid subject')
+        if browser_client is not None and claims['client_id'] != browser_client:
+            raise PermissionError
         scopes = claims.get('scope')
-        if (not isinstance(scopes, str) or not set(self.scopes).issubset(scopes.split())
+        if (not isinstance(scopes, str) or not self.required.issubset(scopes.split())
                 or claims.get('email_verified') is not True):
             raise PermissionError
-        return claims['iss'], claims['sub'], normalize_email(claims.get('email'))
+        identity = claims['iss'], claims['sub'], normalize_email(claims.get('email'))
+        return identity, self.link is not None and FATSECRET_SCOPE in scopes.split()
 
     async def authorize(self, request):
         if request.headers.get('origin') not in (None, self.origin):
@@ -83,7 +94,7 @@ class Access:
         if scheme.lower() != 'bearer' or not token or len(token) > 16384:
             return unauthorized
         try:
-            identity = await anyio.to_thread.run_sync(self.verify, token)
+            identity, allowed = await anyio.to_thread.run_sync(self.verify, token)
         except PermissionError:
             return JSONResponse({'error': 'insufficient_scope'}, 403,
                                 headers={'WWW-Authenticate': self.challenge + ', error="insufficient_scope"'})
@@ -94,11 +105,14 @@ class Access:
         profile = await anyio.to_thread.run_sync(self.admit, *identity)
         if profile is None:
             return JSONResponse({'error': 'access_denied'}, 403)
-        return profile
+        return profile, allowed
 
     async def __call__(self, scope, receive, send):
         if scope['type'] != 'http':
             return await self.app(scope, receive, send)
+        if self.link and scope['path'].startswith('/fatsecret/'):
+            response = await anyio.to_thread.run_sync(self.link.handle, Request(scope))
+            return await response(scope, receive, send)
         try:
             result = await self.authorize(Request(scope))
         except Exception:
@@ -109,7 +123,8 @@ class Access:
             return await result(scope, receive, send)
         clean = [(name, value) for name, value in scope['headers']
                  if name.lower() not in (b'authorization', b'cookie', b'x-user-id')]
-        with as_user(result, data_dsn=self.data_dsn):
+        profile, allowed = result
+        with as_user(profile, data_dsn=self.data_dsn), personal_access(allowed):
             await self.app(dict(scope, headers=clean), receive, send)
 
 
@@ -132,7 +147,9 @@ def register_data_tools(mcp):
             idempotentHint=True, openWorldHint=False))
 
 
-def create_app(settings, resolve=None, *, data_dsn=None):
+def create_app(settings, resolve=None, *, data_dsn=None, link: LinkSettings | None = None):
+    if link and not data_dsn:
+        raise ValueError('Personal FatSecret requires data access')
     if data_dsn is not None and (not data_dsn or resolve is not None):
         raise ValueError('Data access requires the restricted database login')
     if resolve is None:
@@ -143,16 +160,19 @@ def create_app(settings, resolve=None, *, data_dsn=None):
             with psycopg.connect(dsn) as c:
                 return c.execute(query, (issuer, subject, email)).fetchone()[0]
 
-    mcp = FastMCP('eda-access', host='0.0.0.0', stateless_http=True, json_response=True)
+    mcp = FastMCP('eda-access', host='0.0.0.0', stateless_http=True, json_response=True,
+                  instructions=INSTRUCTIONS if link else None)
     if data_dsn:
         register_data_tools(mcp)
+    if link:
+        register_personal_tools(mcp, settings.resource.removesuffix('/mcp') + '/fatsecret/connect')
 
     @mcp.tool()
     def account_status() -> dict:
         """Проверить авторизацию и действующее приглашение Eda."""
         return {'authenticated': True, 'access': 'invited'}
 
-    return Access(mcp.streamable_http_app(), settings, resolve, data_dsn)
+    return Access(mcp.streamable_http_app(), settings, resolve, data_dsn, link)
 
 
 if __name__ == '__main__':
@@ -164,7 +184,14 @@ if __name__ == '__main__':
         enabled = os.getenv('EDA_OAUTH_DATA_ENABLED', '0')
         if enabled not in ('0', '1'):
             raise ValueError
-        app = create_app(config, data_dsn=access_database() if enabled == '1' else None)
+        fs_enabled = os.getenv('EDA_OAUTH_FATSECRET_ENABLED', '0')
+        if fs_enabled not in ('0', '1'):
+            raise ValueError
+        link = None
+        if fs_enabled == '1':
+            link = LinkSettings(os.environ['EDA_LINK_CLIENT_ID'], os.environ['EDA_LINK_AUTHORIZE_URL'],
+                                os.environ['EDA_LINK_TOKEN_URL'])
+        app = create_app(config, data_dsn=access_database() if enabled == '1' else None, link=link)
     except Exception:
         raise SystemExit('Invalid or missing Eda access configuration.') from None
     uvicorn.run(app, host='0.0.0.0', port=8004, access_log=False, proxy_headers=False)
