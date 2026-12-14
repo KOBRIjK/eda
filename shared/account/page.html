@@ -88,7 +88,7 @@
     <details class="action"><summary class="light">Управление {{ icon('down') }}</summary>
       <form method="post" action="/account" class="confirm">{{ fields('disconnect') }}
         <input type="hidden" name="version" value="{{ user.connection }}">
-        <p>Отключить FatSecret от Eda? Записи в дневнике сохранятся. Для повторного подключения потребуется вход в FatSecret.</p>
+        <p>Отключить FatSecret от Eda? {% if user.admin %}Локальный коннектор тоже потеряет доступ. {% endif %}Записи в дневнике сохранятся. Для повторного подключения потребуется вход в FatSecret.</p>
         <button class="danger" name="confirm" value="yes">Отключить FatSecret</button>
       </form>
     </details>

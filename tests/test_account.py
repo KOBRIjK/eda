@@ -85,6 +85,7 @@ def test_login_logout_and_scope(web):
 
     async def check(client):
         assert 'Войти в Eda' in await page(client)
+        assert (await client.get('/account/')).status_code == 303
         assert (await client.get('/account/style.css')).status_code == 200
         assert (await client.post('/account/login')).status_code == 403
         await client.post('/account/login', headers={'Origin': ORIGIN})
@@ -113,11 +114,14 @@ def test_owner_actions_and_user_boundaries(web):
         await login(owner, d, OWNER)
         html = await page(owner, '/account/access')
         assert MAIL in html
+        assert 'Доступ отозван' not in await page(owner, '/account/access?notice=revoke')
         await submit(owner, html, 'pause', email=OWNER, status=403)
         await submit(owner, html, 'invite', email=MAIL)
         other = 'new@example.invalid'
         await submit(owner, html, 'invite', email=other)
         assert d.manage('status', other) == 'pending'
+        assert 'Приглашение действует' in await page(owner, '/account/access')
+        assert 'Приглашение действует' not in await page(owner, '/account/access')
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=d.app), base_url=ORIGIN) as guest:
             await login(guest, d)
             user = await page(guest)

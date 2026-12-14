@@ -21,6 +21,7 @@ ROOT = Path(__file__).parent
 TEMPLATE = Environment(loader=FileSystemLoader(ROOT), autoescape=True,
                        undefined=StrictUndefined).get_template('page.html')
 SESSION = '__Host-eda-account'
+NOTICE = '__Host-eda-notice'
 MAX_AGE = 1800
 PAGES = {'/account': 'home', '/account/stock': 'stock', '/account/meals': 'meals',
          '/account/access': 'access'}
@@ -133,8 +134,24 @@ class Account(BrowserLogin):
                           max_age=lifetime, path='/', secure=True, httponly=True, samesite='lax')
         return result
 
+    def redirect_notice(self, path, sid, message):
+        response = RedirectResponse(path, 303)
+        value = self.cipher.encrypt(json.dumps([sid, message]).encode()).decode()
+        response.set_cookie(NOTICE, value, max_age=60, path='/', secure=True, httponly=True, samesite='lax')
+        return response
+
+    def read_notice(self, request, sid):
+        try:
+            raw = self.cipher.decrypt(request.cookies[NOTICE].encode(), ttl=60)
+            source, message = json.loads(raw)
+            return message if source == sid else None
+        except Exception:
+            return None
+
     def route(self, request, form):
         path = request.scope['path']
+        if path == '/account/' and request.method == 'GET':
+            return RedirectResponse('/account', 303)
         post = request.method == 'POST'
         if path == '/account/login' and post:
             return self.start()
@@ -161,28 +178,28 @@ class Account(BrowserLogin):
                 if action == 'logout':
                     c.execute('DELETE FROM eda_web_sessions WHERE digest=%s', (digest(sid),))
                     result = RedirectResponse('/account', 303)
-                    for key in (SESSION, self.cookie, COOKIE):
+                    for key in (SESSION, self.cookie, COOKIE, NOTICE):
                         result.delete_cookie(key, path='/', secure=True, httponly=True)
                     return result
                 if action in ACTIONS and path == '/account/access':
                     try:
                         email = normalize_email(form.get('email', '').strip())
                     except ValueError:
-                        return RedirectResponse('/account/access?notice=invalid', 303)
+                        return self.redirect_notice(path, sid, 'invalid')
                     if action == 'revoke' and form.get('confirm') != 'yes':
                         raise PermissionError
                     ok = operation(c, sid, action, email)
-                    return RedirectResponse('/account/access?notice=' + (action if ok else 'exists'), 303)
+                    return self.redirect_notice(path, sid, action if ok else 'exists')
                 if not self.access.link or not session['fs'] or path != '/account':
                     raise PermissionError
                 if action == 'disconnect' and form.get('confirm') == 'yes':
                     operation(c, sid, 'disconnect', form.get('version'))
-                    return RedirectResponse('/account?notice=disconnect', 303)
+                    return self.redirect_notice(path, sid, 'disconnect')
                 if action != 'connect' or user['connection']:
                     raise PermissionError
             else:
                 view = PAGES[path]
-                args = dict(user=user, csrf=session['csrf'], notice=request.query_params.get('notice'),
+                args = dict(user=user, csrf=session['csrf'], notice=self.read_notice(request, sid),
                             linked=bool(self.access.link), allowed=session['fs'])
                 if user['admin'] and view in ('home', 'access'):
                     args['members'] = operation(c, sid, 'members')
@@ -198,6 +215,9 @@ class Account(BrowserLogin):
                     page = max(1, int(number)) if number.isdecimal() and len(number) < 6 else 1
                     rows = inventory(c, view, query, page)
                     args.update(query=query, page=page, more=len(rows)>LIMIT, rows=rows[:LIMIT])
-                return render(view, **args)
+                response = render(view, **args)
+                if NOTICE in request.cookies:
+                    response.delete_cookie(NOTICE, path='/', secure=True, httponly=True)
+                return response
         # No open database transaction while requesting a grant from FatSecret.
         return self.access.link.begin(profile, account=True)
