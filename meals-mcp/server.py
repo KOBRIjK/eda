@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import psycopg
 from psycopg import sql
+from eda_users import bind_user, has_users
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from mcp.server.fastmcp import FastMCP
@@ -58,11 +59,13 @@ def grams(value):
 
 
 @contextmanager
-def connect(write=False):
+def _connection(write=False, snapshot=False):
     if not DATABASE_URL:
         raise RuntimeError('EDA_DATABASE_URL is required; start with Docker Compose')
     try:
         with psycopg.connect(DATABASE_URL, row_factory=dict_row) as c:
+            if snapshot:
+                c.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
             c.execute(sql.SQL('SET LOCAL search_path TO {}').format(sql.Identifier(SCHEMA)))
             c.execute("SET LOCAL lock_timeout = '30s'")
             if write:
@@ -72,8 +75,17 @@ def connect(write=False):
         raise RuntimeError('Ошибка хранилища блюд. Перечитайте данные перед повтором записи.') from None
 
 
+@contextmanager
+def connect(write=False, snapshot=False):
+    with _connection(write, snapshot) as c:
+        bind_user(c)
+        yield c
+
+
 def initialize():
-    with connect(True) as c:
+    with _connection(True) as c:
+        if has_users(c):
+            return
         c.execute('''CREATE TABLE IF NOT EXISTS meals (
             id TEXT PRIMARY KEY, name TEXT NOT NULL, grams NUMERIC CHECK (grams > 0),
             date DATE, meal TEXT NOT NULL, note TEXT NOT NULL,
@@ -91,6 +103,7 @@ def read_meal(c, meal_id):
     row = c.execute('SELECT * FROM meals WHERE id=%s', (meal_id,)).fetchone()
     if row is None:
         raise ValueError('Блюдо не найдено')
+    row.pop('user_id', None)
     row['grams'] = None if row['grams'] is None else str(row['grams'])
     row['date'] = row['date'].isoformat() if row['date'] else None
     row['updated_at'] = row['updated_at'].isoformat()
@@ -110,8 +123,7 @@ def meals_status() -> dict:
 @mcp.tool()
 def get_meal(meal_id: str) -> dict:
     """Прочитать блюдо, ингредиенты, граммовки и текущую revision."""
-    with connect() as c:
-        c.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+    with connect(snapshot=True) as c:
         return read_meal(c, meal_id)
 
 
@@ -121,8 +133,7 @@ def list_meals(query: str = '', date_filter: str | None = None, limit: int = 100
     if not 1 <= limit <= 500 or offset < 0:
         raise ValueError('limit: 1–500; offset >= 0')
     selected_date = date.fromisoformat(date_filter) if date_filter else None
-    with connect() as c:
-        c.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+    with connect(snapshot=True) as c:
         rows = c.execute('SELECT id, name FROM meals WHERE (%s::date IS NULL OR date=%s) ORDER BY updated_at DESC, id', (selected_date, selected_date)).fetchall()
         ids = [r['id'] for r in rows if query.casefold() in r['name'].casefold()]
         return {'items': [read_meal(c, i) for i in ids[offset:offset + limit]], 'total': len(ids)}
@@ -171,7 +182,7 @@ def save_meals(items: list[Meal], operation_key: str) -> dict:
                     raise ValueError('Блюдо не найдено или версия устарела; перечитайте get_meal')
                 c.execute('DELETE FROM meal_ingredients WHERE meal_id=%s', (meal_id,))
             for position, ingredient in enumerate(data['ingredients']):
-                c.execute('INSERT INTO meal_ingredients VALUES(%s,%s,%s,%s,%s)', (meal_id, position, ingredient['name'], ingredient['grams'], ingredient['note']))
+                c.execute('INSERT INTO meal_ingredients(meal_id,position,name,grams,note) VALUES(%s,%s,%s,%s,%s)', (meal_id, position, ingredient['name'], ingredient['grams'], ingredient['note']))
             result['items'].append(read_meal(c, meal_id))
         c.execute('INSERT INTO meal_operations(key,fingerprint,result) VALUES(%s,%s,%s)', (operation_key, fingerprint, Jsonb(result)))
         return result
