@@ -77,15 +77,22 @@ services:
     depends_on:
       pantry:
         condition: service_healthy
-    command: [python, -m, yandex_lavka_mcp]
+    command: [python, -m, eda_lavka]
     environment:
       <<: *database
       YANDEX_LAVKA_MCP_TRANSPORT: streamable-http
       YANDEX_LAVKA_MCP_HOST: 0.0.0.0
       YANDEX_LAVKA_MCP_PORT: '8000'
-      YANDEX_LAVKA_MCP_ALLOW_INSECURE: '1'
+      EDA_LAVKA_MODE: ${EDA_LAVKA_MODE-local}
+      EDA_OAUTH_RESOURCE: ${EDA_OAUTH_RESOURCE:-}
+      EDA_OAUTH_ISSUER: ${EDA_OAUTH_ISSUER:-}
+      EDA_OAUTH_JWKS_URL: ${EDA_OAUTH_JWKS_URL:-}
       YANDEX_LAVKA_MCP_SPRAVKA: ${YANDEX_LAVKA_MCP_SPRAVKA:-}
-    ports: ['127.0.0.1:8000:8000']
+    # Only one listener runs. The HTTPS proxy must target 8005 exclusively.
+    ports: ['127.0.0.1:8000:8000', '127.0.0.1:8005:8005']
+    healthcheck:
+      <<: *http-health
+      test: [CMD, python, -c, "import os,socket; socket.create_connection(('127.0.0.1', {'local':8000,'owner':8005}[os.environ['EDA_LAVKA_MODE']]),timeout=3).close()"]
 
   access-admin:
     image: eda-mcp:local
@@ -129,7 +136,9 @@ services:
       dockerfile: docker/Dockerfile
       target: tests
     profiles: [tools]
-    environment: *database
+    environment:
+      <<: *database
+      EDA_LAVKA_MODE: ${EDA_LAVKA_MODE-local}
     depends_on:
       meals:
         condition: service_healthy
