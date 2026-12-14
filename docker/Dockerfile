@@ -9,7 +9,7 @@ RUN pip install --no-cache-dir --no-deps /sources/fatsecret /sources/lavka \
     && groupadd --gid 10001 app && useradd --uid 10001 --gid app --create-home app \
     && mkdir -p /backups && chown app:app /backups
 COPY pantry-mcp/server.py pantry-mcp/migrate.py /app/pantry/
-COPY shared/eda_state.py /app/
+COPY shared/eda_state.py shared/eda_users.py /app/
 COPY meals-mcp/server.py /app/meals/server.py
 USER app
 CMD ["python", "/app/pantry/server.py"]
@@ -20,7 +20,7 @@ RUN pip install --no-cache-dir pytest==8.4.2 pytest-asyncio==1.2.0 respx==0.22.0
 COPY pantry-mcp/test_server.py /tests/pantry/test_server.py
 COPY fatsecret-connector/tests /tests/fatsecret/tests
 COPY yandex-lavka-mcp/tests /tests/lavka/tests
-COPY tests/test_stack.py /tests/test_stack.py
+COPY tests/test_stack.py tests/test_users.py /tests/
 COPY meals-mcp/test_server.py /tests/meals/test_server.py
 USER app
 CMD ["python", "/tests/test_stack.py"]

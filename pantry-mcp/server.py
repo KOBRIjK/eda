@@ -9,6 +9,7 @@ import os
 import psycopg
 from psycopg.rows import dict_row
 from psycopg import sql
+from eda_users import bind_user, has_users
 from psycopg.types.json import Jsonb
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
@@ -57,7 +58,7 @@ def amount(value):
 
 
 @contextmanager
-def connect(write=False, snapshot=False):
+def _connection(write=False, snapshot=False):
     if not DATABASE_URL:
         raise RuntimeError('EDA_DATABASE_URL is required; start with Docker Compose')
     with psycopg.connect(DATABASE_URL, row_factory=dict_row) as c:
@@ -71,8 +72,17 @@ def connect(write=False, snapshot=False):
         yield c
 
 
+@contextmanager
+def connect(write=False, snapshot=False):
+    with _connection(write, snapshot) as c:
+        bind_user(c)
+        yield c
+
+
 def initialize():
-    with connect(True) as c:
+    with _connection(True) as c:
+        if has_users(c):
+            return
         c.execute('CREATE TABLE IF NOT EXISTS connector_state (key TEXT PRIMARY KEY, value JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())')
         c.execute('CREATE TABLE IF NOT EXISTS stock (id TEXT PRIMARY KEY, name TEXT NOT NULL, quantity TEXT CHECK (quantity IS NULL OR quantity::numeric >= 0), unit TEXT NOT NULL, location TEXT NOT NULL, expires_on TEXT, note TEXT NOT NULL, external_ids TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL)')
         c.execute('CREATE TABLE IF NOT EXISTS operations (key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, result TEXT NOT NULL, created_at TEXT NOT NULL)')
@@ -137,7 +147,7 @@ def transaction(key, payload, apply):
             if previous['fingerprint'] != fingerprint:
                 raise ValueError('Этот operation_key уже использован с другими данными. Проверьте журнал.')
             return {**json.loads(previous['result']), 'already_applied': True}
-        c.execute('INSERT INTO operations VALUES (%s, %s, %s, %s)', (key, fingerprint, '{}', now()))
+        c.execute('INSERT INTO operations(key,fingerprint,result,created_at) VALUES (%s, %s, %s, %s)', (key, fingerprint, '{}', now()))
         result = {'already_applied': False, 'operation_key': key, 'items': apply(c)}
         c.execute('UPDATE operations SET result=%s WHERE key=%s', (json.dumps(result, ensure_ascii=False), key))
         return result
@@ -145,6 +155,7 @@ def transaction(key, payload, apply):
 
 def row_dict(row):
     d = dict(row)
+    d.pop('user_id', None)
     d['external_ids'] = json.loads(d['external_ids'])
     d['remaining_nutrition'] = scaled_nutrition(d.get('nutrition'), d['quantity'])
     return d
@@ -289,7 +300,9 @@ def stock_history(stock_id: str | None = None, limit: int = 50, before_event_id:
     with connect() as c:
         rows = c.execute('SELECT e.*,s.name,s.unit FROM events e JOIN stock s ON s.id=e.stock_id WHERE (%s::text IS NULL OR e.stock_id=%s) AND (%s::bigint IS NULL OR e.id<%s) ORDER BY e.id DESC LIMIT %s',
                          (stock_id, stock_id, before_event_id, before_event_id, limit)).fetchall()
-        return {'events': [dict(r) for r in rows], 'next_before_event_id': rows[-1]['id'] if len(rows) == limit else None}
+        for row in rows:
+            row.pop('user_id', None)
+        return {'events': rows, 'next_before_event_id': rows[-1]['id'] if len(rows) == limit else None}
 
 
 @mcp.tool()
@@ -302,6 +315,8 @@ def backup_pantry() -> dict:
         payload = {'format': 'pantry-postgres-v1', 'created_at': now()}
         for table in ('stock', 'operations', 'events'):
             payload[table] = c.execute(sql.SQL('SELECT * FROM {}').format(sql.Identifier(table))).fetchall()
+            for row in payload[table]:
+                row.pop('user_id', None)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
     return {'backup': str(path)}
 
