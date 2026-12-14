@@ -1,0 +1,142 @@
+"""Local-only administration of invitations. No MCP tools or unsolicited messages."""
+import os
+import re
+import sys
+from urllib.parse import urlsplit
+
+import psycopg
+from psycopg import sql
+
+from eda_users import has_users, local_owner
+
+ROLE = 'eda_access'
+
+
+def https_url(value):
+    parsed = urlsplit(value)
+    if (not value.startswith('https://') or not parsed.hostname or parsed.username is not None
+            or '?' in value or '#' in value or not re.fullmatch(r'https://[A-Za-z0-9._:/~%-]+', value)):
+        raise ValueError('Expected an HTTPS URL')
+    return value
+
+
+def normalize_email(value):
+    if not isinstance(value, str) or len(value) > 254 or not re.fullmatch(
+            r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", value):
+        raise ValueError('Invalid email')
+    return value.lower()
+
+
+def setup(c, password, role=ROLE):
+    """Run as the schema administrator after the explicit owner migration."""
+    if len(password) < 32 or not has_users(c):
+        raise ValueError('Owner migration and a dedicated password are required')
+    local_owner(c)
+    schema = sql.Identifier(c.execute('SELECT current_schema()').fetchone()[0])
+    login = sql.Identifier(role)
+    installed = c.execute("SELECT to_regclass(format('%I.eda_invitations',current_schema()))").fetchone()[0]
+    existing = c.execute("""
+        SELECT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole
+            AND NOT rolcreatedb AND NOT rolreplication
+            AND NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member=r.oid)
+        FROM pg_roles r WHERE rolname=%s
+    """, (role,)).fetchone()
+    if installed:
+        if existing != (True,):
+            raise RuntimeError('Invalid access role')
+        return
+    if existing is not None:
+        raise RuntimeError('Refusing to reuse an existing role')
+    verifier = c.pgconn.encrypt_password(password.encode(), role.encode(), b'scram-sha-256').decode()
+    c.execute(sql.SQL("""
+        CREATE ROLE {login} LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE
+            NOREPLICATION NOBYPASSRLS PASSWORD {verifier};
+        CREATE TABLE {s}.eda_invitations (
+            email TEXT PRIMARY KEY,
+            profile_id UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
+            owner_link BOOLEAN NOT NULL DEFAULT false,
+            issuer TEXT NOT NULL,
+            subject TEXT,
+            expires_at TIMESTAMPTZ NOT NULL DEFAULT now() + interval '7 days',
+            accepted_at TIMESTAMPTZ,
+            revoked_at TIMESTAMPTZ,
+            UNIQUE (issuer, subject),
+            CHECK ((subject IS NULL) = (accepted_at IS NULL))
+        );
+        REVOKE ALL ON {s}.eda_invitations FROM PUBLIC;
+        CREATE FUNCTION {s}.eda_admit(p_issuer text, p_subject text, p_email text)
+            RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER
+            SET search_path = pg_catalog, pg_temp AS $body$
+        DECLARE
+            invitation {s}.eda_invitations%ROWTYPE;
+        BEGIN
+            SELECT * INTO invitation FROM {s}.eda_invitations
+                WHERE issuer = p_issuer AND email = p_email AND revoked_at IS NULL FOR UPDATE;
+            IF NOT FOUND OR p_subject IS NULL OR btrim(p_subject) = '' THEN RETURN NULL; END IF;
+            IF invitation.owner_link AND NOT EXISTS (
+                SELECT 1 FROM {s}.users WHERE id = invitation.profile_id AND is_active AND is_admin
+            ) THEN RETURN NULL; END IF;
+            IF invitation.subject IS NULL THEN
+                IF invitation.expires_at <= clock_timestamp() THEN RETURN NULL; END IF;
+                UPDATE {s}.eda_invitations SET subject = p_subject, accepted_at = now()
+                    WHERE email = p_email;
+            ELSIF invitation.subject <> p_subject THEN
+                RETURN NULL;
+            END IF;
+            RETURN invitation.profile_id;
+        EXCEPTION WHEN unique_violation THEN RETURN NULL;
+        END;
+        $body$;
+        REVOKE ALL ON FUNCTION {s}.eda_admit(text,text,text) FROM PUBLIC;
+        GRANT USAGE ON SCHEMA {s} TO {login};
+        GRANT EXECUTE ON FUNCTION {s}.eda_admit(text,text,text) TO {login}
+    """).format(s=schema, login=login, verifier=sql.Literal(verifier)))
+
+
+def manage(c, action, email, issuer):
+    email = normalize_email(email)
+    if action in ('invite', 'invite-owner'):
+        owner = local_owner(c) if action == 'invite-owner' else None
+        result = c.execute("""
+            INSERT INTO eda_invitations(email,issuer,profile_id,owner_link)
+            VALUES (%s,%s,COALESCE(%s::uuid,gen_random_uuid()),%s)
+            ON CONFLICT(email) DO UPDATE SET expires_at=now()+interval '7 days'
+            WHERE eda_invitations.subject IS NULL AND eda_invitations.revoked_at IS NULL
+                AND eda_invitations.issuer=excluded.issuer
+                AND eda_invitations.owner_link=excluded.owner_link
+        """, (email, issuer, owner, owner is not None))
+        if not result.rowcount:
+            raise ValueError('Invitation already bound or revoked')
+        return 'invited'
+    if action == 'revoke':
+        c.execute('UPDATE eda_invitations SET revoked_at=COALESCE(revoked_at,now()) WHERE email=%s',
+                  (email,))
+    elif action != 'status':
+        raise ValueError('Unknown action')
+    row = c.execute("""
+        SELECT CASE WHEN revoked_at IS NOT NULL THEN 'revoked'
+                    WHEN accepted_at IS NOT NULL THEN 'accepted'
+                    WHEN expires_at<=now() THEN 'expired' ELSE 'pending' END
+        FROM eda_invitations WHERE email=%s
+    """, (email,)).fetchone()
+    return row[0] if row else 'absent'
+
+
+def main():
+    try:
+        action, = sys.argv[1:]
+        issuer = https_url(os.environ['EDA_OAUTH_ISSUER'])
+        with psycopg.connect(os.environ['EDA_DATABASE_URL']) as c:
+            c.execute('SET LOCAL search_path TO public')
+            if action == 'setup':
+                setup(c, os.environ['EDA_ACCESS_PASSWORD'])
+                result = 'ready'
+            else:
+                result = manage(c, action, input('Email: ').strip(), issuer)
+    except Exception:
+        raise SystemExit('Access operation failed. Check owner migration, configuration and invitation status.') from None
+    print(result)
+
+
+if __name__ == '__main__':
+    main()
