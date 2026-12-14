@@ -108,6 +108,7 @@ services:
       pantry:
         condition: service_healthy
     environment:
+      EDA_ACCOUNT_ENABLED: ${EDA_ACCOUNT_ENABLED:-0}
       EDA_OAUTH_FATSECRET_ENABLED: ${EDA_OAUTH_FATSECRET_ENABLED:-0}
       EDA_LINK_CLIENT_ID: ${EDA_LINK_CLIENT_ID:-}
       EDA_LINK_AUTHORIZE_URL: ${EDA_LINK_AUTHORIZE_URL:-}

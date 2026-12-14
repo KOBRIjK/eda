@@ -1,4 +1,4 @@
-"""Local-only administration of invitations. No MCP tools or unsolicited messages."""
+"""Local CLI administration of invitations. No MCP tools or unsolicited messages."""
 import os
 import re
 import sys
@@ -188,6 +188,10 @@ def main():
             if action == 'setup':
                 setup(c, os.environ['EDA_ACCESS_PASSWORD'])
                 result = 'ready'
+            elif action == 'enable-account':
+                from account.setup import enable_account
+                enable_account(c, ROLE)
+                result = 'Account ready'
             elif action == 'enable-fatsecret':
                 from eda_fatsecret_setup import enable_fatsecret
                 enable_fatsecret(c, ROLE)
