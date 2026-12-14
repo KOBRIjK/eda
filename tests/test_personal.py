@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 from eda_access import create_app
 from eda_fatsecret_setup import enable_fatsecret
 from eda_invites import enable_data
-from eda_state import fatsecret_profile, save_fatsecret_token, save_state
+from eda_state import fatsecret_profile, load_state, save_fatsecret_token, save_state
 from eda_users import as_user
 from website.backend.auth import LinkSettings
 from website.backend.fatsecret import CALLBACK, COOKIE, LOGIN, START
@@ -78,6 +78,37 @@ def response(body):
     reply.status_code = 200
     reply._content = body.encode()
     return reply
+
+
+def test_lavka_is_local_only(personal):
+    from yandex_lavka_mcp.server import mcp as lavka
+
+    d = personal
+
+    async def check(client):
+        local_tools = {tool.name for tool in await lavka.list_tools()}
+        assert {'lavka_status', 'checkout_preview', 'confirm_order'} <= local_tools
+        for headers in (d.friend, d.local, d.sign(scope=SCOPES + ' eda:lavka')):
+            result = await client.post('/mcp', headers=headers, json={
+                'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
+            assert result.status_code == 200
+            names = {tool['name'] for tool in result.json()['result']['tools']}
+            assert {'pantry_status', 'meals_status', 'fatsecret_status'} <= names
+            assert names.isdisjoint(local_tools)
+            await call(client, headers, 'lavka_status', fail=True)
+            assert (await client.get('/lavka/mcp', headers=headers)).status_code == 404
+
+    exercise(d, check)
+    with psycopg.connect(d.admin) as c:
+        guest = c.execute('SELECT id FROM users WHERE email=%s', (MAIL,)).fetchone()[0]
+    for profile in (guest, d.owner):
+        with as_user(profile, data_dsn=d.login), patch('eda_state.psycopg.connect') as connect:
+            with pytest.raises(PermissionError):
+                load_state('lavka_config')
+            with pytest.raises(PermissionError):
+                save_state('lavka_config', {})
+            connect.assert_not_called()
+    assert load_state('lavka_config') == {'unrelated': 'not-for-sharing'}
 
 
 def test_personal_mcp(personal):
