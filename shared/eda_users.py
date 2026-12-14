@@ -28,6 +28,12 @@ def as_user(user_id: UUID, *, data_dsn=None):
         _user.reset(token)
 
 
+def require_local_service() -> None:
+    """Local-only integrations must never run under a request identity, even the owner's."""
+    if _user.get() is not None:
+        raise PermissionError('This integration is only available to local services')
+
+
 def has_users(c) -> bool:
     with c.cursor(row_factory=tuple_row) as cur:
         return cur.execute("""
