@@ -132,6 +132,8 @@ def test_owner_actions_and_user_boundaries(web):
             await login(guest, d)
             user = await page(guest)
             assert other not in user and '/account/access' not in user
+            assert all(name not in user.lower() for name in ('лавка', 'lavka', 'not-for-sharing'))
+            assert (await guest.get('/account/lavka')).status_code == 404
             assert (await guest.get('/account/access', headers={'X-User-Id': str(d.owner)})).status_code == 403
             await submit(guest, user, 'invite', email='bad@example.invalid', status=403)
             await submit(owner, html, 'pause', email=MAIL)
