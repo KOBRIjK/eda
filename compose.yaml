@@ -87,6 +87,35 @@ services:
       YANDEX_LAVKA_MCP_SPRAVKA: ${YANDEX_LAVKA_MCP_SPRAVKA:-}
     ports: ['127.0.0.1:8000:8000']
 
+  access-admin:
+    image: eda-mcp:local
+    profiles: [tools]
+    entrypoint: [python, -m, eda_invites]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      <<: *database
+      EDA_OAUTH_ISSUER: ${EDA_OAUTH_ISSUER:-}
+      EDA_ACCESS_PASSWORD: ${EDA_ACCESS_PASSWORD:-}
+
+  access:
+    image: eda-mcp:local
+    profiles: [oauth]
+    command: [python, -m, eda_access]
+    init: true
+    depends_on:
+      pantry:
+        condition: service_healthy
+    environment:
+      EDA_OAUTH_RESOURCE: ${EDA_OAUTH_RESOURCE:-}
+      EDA_OAUTH_ISSUER: ${EDA_OAUTH_ISSUER:-}
+      EDA_OAUTH_JWKS_URL: ${EDA_OAUTH_JWKS_URL:-}
+      EDA_ACCESS_PASSWORD: ${EDA_ACCESS_PASSWORD:-}
+      MCP_PORT: '8004'
+    ports: ['127.0.0.1:8004:8004']
+    healthcheck: *http-health
+
   tests:
     image: eda-mcp-tests:local
     build:
