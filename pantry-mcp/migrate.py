@@ -25,7 +25,7 @@ def migrate():
     server.initialize()
     with server.connect(True) as c:
         def seed(key, value):
-            c.execute('INSERT INTO connector_state(key,value) VALUES(%s,%s) ON CONFLICT(key) DO NOTHING', (key, Jsonb(value)))
+            c.execute('INSERT INTO connector_state(key,value) VALUES(%s,%s) ON CONFLICT DO NOTHING', (key, Jsonb(value)))
 
         for key, filename in [('lavka_config', 'lavka.json'), ('fatsecret_token', 'fatsecret-token.json')]:
             path = legacy / filename

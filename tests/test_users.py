@@ -13,6 +13,7 @@ from psycopg.conninfo import make_conninfo
 import pytest
 
 import eda_state
+import migrate_owner as migration
 from eda_users import as_user, bind_user, enable_user_isolation, has_users
 
 
@@ -31,6 +32,7 @@ def database(monkeypatch, tmp_path):
     with psycopg.connect(base) as c:
         c.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(schema)))
         c.execute(sql.SQL('CREATE ROLE {} NOLOGIN').format(sql.Identifier(role)))
+    owner = uuid4()
     try:
         admin = make_conninfo(base, options=f'-csearch_path={schema}')
         runtime = make_conninfo(base, options=f'-csearch_path={schema} -crole={role}')
@@ -41,11 +43,13 @@ def database(monkeypatch, tmp_path):
         pantry, meals = service('pantry'), service('meals')
         pantry.initialize()
         meals.initialize()
-        yield SimpleNamespace(p=pantry, m=meals, admin=admin, runtime=runtime, role=role)
+        monkeypatch.setattr(migration, 'uuid4', lambda: owner)
+        yield SimpleNamespace(p=pantry, m=meals, admin=admin, runtime=runtime, role=role, owner=owner)
     finally:
         with psycopg.connect(base) as c:
             c.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(schema)))
             c.execute(sql.SQL('DROP ROLE {}').format(sql.Identifier(role)))
+            c.execute(sql.SQL('DROP ROLE IF EXISTS {}').format(sql.Identifier(migration.local_role(owner))))
 
 
 @pytest.fixture
@@ -169,3 +173,94 @@ def test_database_enforces_policy_without_application_filters(db):
             assert c.execute("UPDATE connector_state SET value='2'").rowcount == 0
             with pytest.raises(psycopg.errors.InsufficientPrivilege), c.transaction():
                 c.execute("INSERT INTO connector_state(user_id,key,value) VALUES (%s,'y','1')", (db.a,))
+
+
+def snapshot(c, migrated=False):
+    # Synthetic data only. Compare the full payload, including revision and history.
+    projection = sql.SQL("to_jsonb(t) - 'user_id'") if migrated else sql.SQL("to_jsonb(t)")
+    return {name: c.execute(sql.SQL('SELECT {} FROM {} t ORDER BY 1').format(
+        projection, sql.Identifier(name))).fetchall() for name in migration.DATA_TABLES}
+
+
+def test_transfer_and_restart(database, monkeypatch):
+    d = database
+    monkeypatch.setenv('EDA_LOCAL_OWNER_MODE', '1')
+    inputs = [d.p.StockInput(name='A', unit='g', quantity=None),
+              d.p.StockInput(name='B', unit='g', quantity='30')]
+    first = d.p.receive_stock(inputs, 'batch', 'test')
+    key = first['items'][1]['id']
+    d.p.change_stock([d.p.StockChange(stock_id=key, action='consume', quantity='5')], 'use', 'test')
+    meals = [d.m.Meal(name='Lunch', ingredients=[d.m.Ingredient(name='A', grams='12')])]
+    meal = d.m.save_meals(meals, 'batch')['items'][0]
+    state = {'source': 'fixture'}
+    eda_state.save_state('test_setting', state)
+    eda_state.save_state('pantry_sqlite_import', {'digest': 'fixture'})
+    history = d.p.stock_history()['events']
+    stock = d.p.list_stock()['items']
+
+    with psycopg.connect(d.admin) as c:
+        before = snapshot(c)
+        assert all(before.values())
+        c.commit()
+        assert migration.migrate_owner(c)
+        assert snapshot(c, migrated=True) == before
+        assert c.execute('SELECT id, is_admin, email, auth_subject FROM users').fetchall() == [
+            (d.owner, True, None, None)]
+    with psycopg.connect(d.admin) as c:
+        assert not migration.migrate_owner(c)
+        assert snapshot(c, migrated=True) == before
+
+    d.p.initialize()
+    d.m.initialize()
+    assert d.p.list_stock()['items'] == stock
+    assert d.p.stock_history()['events'] == history
+    assert d.p.receive_stock(inputs, 'batch', 'test')['already_applied']
+    assert d.m.save_meals(meals, 'batch')['already_applied']
+    assert d.m.get_meal(meal['id']) == meal
+    assert eda_state.load_state('test_setting') == state
+    with pytest.raises(ValueError):
+        eda_state.save_state('test_setting', {}, only_if_absent=True)
+    eda_state.save_state('test_setting', {'updated': True})
+    assert eda_state.load_state('test_setting') == {'updated': True}
+    d.p.change_stock([d.p.StockChange(stock_id=key, action='set', quantity='16',
+                                     expected_revision=2)], 'count', 'test')
+    assert d.p.stock_history()['events'][0]['id'] > history[0]['id']
+    with d.p.connect() as c:
+        assert c.execute("SELECT row_security_active('stock') AS active").fetchone()['active']
+    monkeypatch.delenv('EDA_LOCAL_OWNER_MODE')
+    with pytest.raises(PermissionError):
+        d.p.list_stock()
+
+
+def test_transfer_rollback(database, monkeypatch):
+    d = database
+    eda_state.save_state('test_setting', {'stored': True})
+
+    def fail_verification(_):
+        raise RuntimeError('simulated verification failure')
+
+    monkeypatch.setattr(migration, 'bind_user', fail_verification)
+    with psycopg.connect(d.admin) as c:
+        with pytest.raises(RuntimeError, match='simulated verification failure'):
+            migration.migrate_owner(c)
+        assert not has_users(c)
+        assert not c.execute('SELECT 1 FROM pg_roles WHERE rolname=%s',
+                             (migration.local_role(d.owner),)).fetchone()
+    assert eda_state.load_state('test_setting') == {'stored': True}
+
+
+def test_no_owner_fallback_in_shared_schema(database, monkeypatch):
+    d = database
+    monkeypatch.setenv('EDA_LOCAL_OWNER_MODE', '1')
+    with psycopg.connect(d.admin) as c:
+        migration.migrate_owner(c)
+        c.execute('UPDATE users SET is_active=false')
+    with pytest.raises(PermissionError):
+        eda_state.load_state('x')
+    with psycopg.connect(d.admin) as c:
+        c.execute('UPDATE users SET is_active=true')
+        c.execute("INSERT INTO users(auth_subject,email) VALUES ('other','b@example.invalid')")
+    with pytest.raises(PermissionError):
+        d.p.list_stock()
+    with psycopg.connect(d.admin) as c, pytest.raises(PermissionError):
+        migration.migrate_owner(c)

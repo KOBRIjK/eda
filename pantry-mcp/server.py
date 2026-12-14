@@ -9,7 +9,7 @@ import os
 import psycopg
 from psycopg.rows import dict_row
 from psycopg import sql
-from eda_users import bind_user, has_users
+from eda_users import bind_service, has_users
 from psycopg.types.json import Jsonb
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
@@ -75,7 +75,7 @@ def _connection(write=False, snapshot=False):
 @contextmanager
 def connect(write=False, snapshot=False):
     with _connection(write, snapshot) as c:
-        bind_user(c)
+        bind_service(c)
         yield c
 
 

@@ -9,6 +9,7 @@ x-app: &app
   init: true
   restart: unless-stopped
   environment: &database
+    EDA_LOCAL_OWNER_MODE: '1'
     EDA_DATABASE_URL: postgresql://eda:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/eda
   depends_on:
     postgres:
