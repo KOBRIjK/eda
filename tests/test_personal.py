@@ -17,7 +17,8 @@ from eda_fatsecret_setup import enable_fatsecret
 from eda_invites import enable_data
 from eda_state import fatsecret_profile, save_fatsecret_token, save_state
 from eda_users import as_user
-from fatsecret_connector.link import CALLBACK, COOKIE, LOGIN, START, LinkSettings
+from website.backend.auth import LinkSettings
+from website.backend.fatsecret import CALLBACK, COOKIE, LOGIN, START
 from test_access import CONFIG, ISSUER, MAIL, RESOURCE, access, database, offline_signer
 
 ORIGIN = RESOURCE.removesuffix('/mcp')
@@ -133,9 +134,11 @@ def test_browser_link(personal):
     d = personal
 
     async def check(client):
-        assert (await client.get(START)).status_code == 200
+        landing = await client.get(START)
+        assert landing.status_code == 200 and f'<form method="post" action="{START}">' in landing.text
         assert (await client.post(START, headers={'Origin': ISSUER})).status_code == 400
-        assert (await client.get(CALLBACK)).status_code == 400
+        failure = await client.get(CALLBACK)
+        assert failure.status_code == 400 and '<form' not in failure.text
 
         async def start():
             result = await client.post(START, headers={'Origin': ORIGIN})

@@ -10,7 +10,9 @@ RUN pip install --no-cache-dir --no-deps /sources/fatsecret /sources/lavka \
     && mkdir -p /backups && chown app:app /backups
 COPY pantry-mcp/server.py pantry-mcp/migrate.py pantry-mcp/migrate_owner.py /app/pantry/
 COPY shared/eda_state.py shared/eda_users.py shared/eda_access.py shared/eda_invites.py shared/eda_fatsecret_setup.py /app/
-COPY shared/account /app/account
+COPY website/backend/*.py /app/website/backend/
+COPY website/frontend/templates/*.html /app/website/frontend/templates/
+COPY website/frontend/static/*.css /app/website/frontend/static/
 COPY meals-mcp/server.py /app/meals/server.py
 USER app
 CMD ["python", "/app/pantry/server.py"]

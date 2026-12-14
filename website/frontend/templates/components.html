@@ -1,0 +1,22 @@
+{% macro icon(name) %}
+<svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+     stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+{% if name == 'home' %}<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/>
+<rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
+{% elif name == 'stock' %}<path d="M2 10h20l-3 10H5ZM6 10l4-7m8 7-4-7M10 14v2m4-2v2"/>
+{% elif name == 'meals' %}<path d="M2 12h20a10 10 0 0 1-7 8v1H9v-1a10 10 0 0 1-7-8ZM7 8c-2-2 2-3 0-5m5 5c-2-2 2-3 0-5m5 5c-2-2 2-3 0-5"/>
+{% elif name == 'access' %}<circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-8 14-8 14 0m0-15a3.5 3.5 0 0 1 0 6.5m2 3q4 1 4 5"/>
+{% elif name == 'logout' %}<path d="M11 4H4v16h7m-2-8h12l-4-4m4 4-4 4"/>
+{% elif name == 'search' %}<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>
+{% elif name == 'down' %}<path d="m6 9 6 6 6-6"/>
+{% else %}<path d="M4 12h16l-6-6m6 6-6 6"/>{% endif %}
+</svg>
+{% endmacro %}
+{% macro fields(action,email='') %}
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="action" value="{{ action }}">
+{% if email %}<input type="hidden" name="email" value="{{ email }}">{% endif %}
+{% endmacro %}
+{% macro member_action(action, email, label) %}
+<form method="post" action="/account/access">{{ fields(action,email) }}<button class="light">{{ label }}</button></form>
+{% endmacro %}

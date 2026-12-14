@@ -14,12 +14,13 @@ from psycopg.conninfo import make_conninfo
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from fatsecret_connector.link import BrowserLink, LinkSettings
 from fatsecret_connector.personal import SCOPE as FATSECRET_SCOPE, personal_access
 from fatsecret_connector.server import INSTRUCTIONS, register_personal_tools
 
 from eda_invites import ROLE, https_url, normalize_email
 from eda_users import as_user
+from website.backend.auth import LinkSettings
+from website.backend.fatsecret import BrowserLink
 
 SCOPE = 'eda:access'
 DATA_SCOPE = 'eda:data'
@@ -184,7 +185,7 @@ def create_app(settings, resolve=None, *, data_dsn=None, link: LinkSettings | No
 
     result = Access(mcp.streamable_http_app(), settings, resolve, data_dsn, link)
     if account:
-        from account.web import Account
+        from website.backend.account import Account
         result.account = Account(result, account)
     return result
 

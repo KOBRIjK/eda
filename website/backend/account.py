@@ -3,23 +3,22 @@ import hashlib
 import json
 import secrets
 import time
-from pathlib import Path
 from urllib.parse import parse_qsl
 from uuid import UUID
 
 import anyio
 import psycopg
-from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from psycopg.rows import dict_row
-from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.responses import RedirectResponse, Response
 
 from eda_invites import normalize_email
 from eda_users import as_user, bind_user
-from fatsecret_connector.link import BrowserLogin, COOKIE, TTL
 
-ROOT = Path(__file__).parent
-TEMPLATE = Environment(loader=FileSystemLoader(ROOT), autoescape=True,
-                       undefined=StrictUndefined).get_template('page.html')
+from .auth import BrowserLogin, TTL
+from .fatsecret import COOKIE
+from .rendering import FRONTEND, render
+
+STYLESHEET = (FRONTEND / 'static' / 'style.css').read_bytes()
 SESSION = '__Host-eda-account'
 NOTICE = '__Host-eda-notice'
 MAX_AGE = 1800
@@ -27,10 +26,6 @@ PAGES = {'/account': 'home', '/account/stock': 'stock', '/account/meals': 'meals
          '/account/access': 'access'}
 ACTIONS = {'invite', 'pause', 'resume', 'revoke'}
 LIMIT = 25
-
-
-def render(view, status=200, **values):
-    return HTMLResponse(TEMPLATE.render(view=view, **values), status_code=status)
 
 
 def digest(value):
@@ -71,7 +66,7 @@ class Account(BrowserLogin):
     async def handle(self, request):
         path = request.scope['path']
         if path == '/account/style.css' and request.method == 'GET':
-            return Response((ROOT / 'style.css').read_bytes(), media_type='text/css')
+            return Response(STYLESHEET, media_type='text/css')
         form = {}
         try:
             if request.method == 'POST':
