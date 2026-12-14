@@ -41,6 +41,7 @@ class Settings:
 
 class Access:
     def __init__(self, app, settings, admit, data_dsn, link):
+        self.account = None
         self.data_dsn = data_dsn
         self.scopes = [SCOPE, DATA_SCOPE] if data_dsn else [SCOPE]
         self.app = app
@@ -55,7 +56,7 @@ class Access:
         self.challenge = f'Bearer resource_metadata="{self.origin}{METADATA}/mcp", scope="{required}"'
         self.keys = jwt.PyJWKClient(settings.jwks, timeout=5, lifespan=300)
 
-    def verify(self, token, *, browser_client=None):
+    def verify(self, token, *, browser_client=None, with_expiry=False):
         header = jwt.get_unverified_header(token)
         kid = header.get('kid')
         if (header.get('alg') != 'RS256' or header.get('typ') not in ('at+jwt', 'application/at+jwt')
@@ -74,7 +75,10 @@ class Access:
                 or claims.get('email_verified') is not True):
             raise PermissionError
         identity = claims['iss'], claims['sub'], normalize_email(claims.get('email'))
-        return identity, self.link is not None and FATSECRET_SCOPE in scopes.split()
+        allowed = self.link is not None and FATSECRET_SCOPE in scopes.split()
+        if with_expiry:
+            return identity, allowed, int(claims['exp'])
+        return identity, allowed
 
     async def authorize(self, request):
         if request.headers.get('origin') not in (None, self.origin):
@@ -110,6 +114,9 @@ class Access:
     async def __call__(self, scope, receive, send):
         if scope['type'] != 'http':
             return await self.app(scope, receive, send)
+        if self.account and (scope['path'] == '/account' or scope['path'].startswith('/account/')):
+            response = await self.account.handle(Request(scope, receive))
+            return await response(scope, receive, send)
         if self.link and scope['path'].startswith('/fatsecret/'):
             response = await anyio.to_thread.run_sync(self.link.handle, Request(scope))
             return await response(scope, receive, send)
@@ -147,7 +154,10 @@ def register_data_tools(mcp):
             idempotentHint=True, openWorldHint=False))
 
 
-def create_app(settings, resolve=None, *, data_dsn=None, link: LinkSettings | None = None):
+def create_app(settings, resolve=None, *, data_dsn=None, link: LinkSettings | None = None,
+               account: LinkSettings | None = None):
+    if account and not data_dsn:
+        raise ValueError('Web account requires data access')
     if link and not data_dsn:
         raise ValueError('Personal FatSecret requires data access')
     if data_dsn is not None and (not data_dsn or resolve is not None):
@@ -172,7 +182,11 @@ def create_app(settings, resolve=None, *, data_dsn=None, link: LinkSettings | No
         """Проверить авторизацию и действующее приглашение Eda."""
         return {'authenticated': True, 'access': 'invited'}
 
-    return Access(mcp.streamable_http_app(), settings, resolve, data_dsn, link)
+    result = Access(mcp.streamable_http_app(), settings, resolve, data_dsn, link)
+    if account:
+        from account.web import Account
+        result.account = Account(result, account)
+    return result
 
 
 if __name__ == '__main__':
@@ -187,11 +201,16 @@ if __name__ == '__main__':
         fs_enabled = os.getenv('EDA_OAUTH_FATSECRET_ENABLED', '0')
         if fs_enabled not in ('0', '1'):
             raise ValueError
+        account_enabled = os.getenv('EDA_ACCOUNT_ENABLED', '0')
+        if account_enabled not in ('0', '1'):
+            raise ValueError
         link = None
-        if fs_enabled == '1':
+        if fs_enabled == '1' or account_enabled == '1':
             link = LinkSettings(os.environ['EDA_LINK_CLIENT_ID'], os.environ['EDA_LINK_AUTHORIZE_URL'],
                                 os.environ['EDA_LINK_TOKEN_URL'])
-        app = create_app(config, data_dsn=access_database() if enabled == '1' else None, link=link)
+        app = create_app(config, data_dsn=access_database() if enabled == '1' else None,
+                         link=link if fs_enabled == '1' else None,
+                         account=link if account_enabled == '1' else None)
     except Exception:
         raise SystemExit('Invalid or missing Eda access configuration.') from None
     uvicorn.run(app, host='0.0.0.0', port=8004, access_log=False, proxy_headers=False)

@@ -56,7 +56,10 @@ def single(request, name):
     return values[0]
 
 
-class BrowserLink:
+class BrowserLogin:
+    callback = LOGIN
+    cookie = COOKIE
+
     def __init__(self, access, settings: LinkSettings):
         settings.validate(access.settings.issuer)
         self.access = access
@@ -68,7 +71,7 @@ class BrowserLink:
         if len(sealed) > 3700:
             raise ValueError('Invalid session size')
         response = RedirectResponse(url, status_code=303)
-        response.set_cookie(COOKIE, sealed, secure=True, httponly=True, samesite='lax',
+        response.set_cookie(self.cookie, sealed, secure=True, httponly=True, samesite='lax',
                             max_age=TTL, path='/')
         return response
 
@@ -77,32 +80,40 @@ class BrowserLink:
         verifier = secrets.token_urlsafe(48)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
         params = dict(response_type='code', client_id=self.settings.client_id,
-                      redirect_uri=self.access.origin + LOGIN, resource=self.access.settings.resource,
+                      redirect_uri=self.access.origin + self.callback, resource=self.access.settings.resource,
                       scope=' '.join(self.access.scopes), state=state,
                       code_challenge=challenge, code_challenge_method='S256')
         return self.redirect(self.settings.authorize_url + '?' + urlencode(params),
-                             stage=LOGIN, state=state, verifier=verifier)
+                             stage=self.callback, state=state, verifier=verifier)
 
-    def login(self, request, session):
-        from eda_state import fatsecret_profile, pending_link
-        from eda_users import as_user
-
+    def exchange(self, request, session):
         if not secrets.compare_digest(single(request, 'state'), session['state']):
             raise PermissionError
         if 'iss' in request.query_params and single(request, 'iss') != self.access.settings.issuer:
             raise PermissionError
         response = httpx.post(self.settings.token_url, timeout=10, follow_redirects=False, data={
             'grant_type': 'authorization_code', 'client_id': self.settings.client_id,
-            'redirect_uri': self.access.origin + LOGIN, 'code': single(request, 'code'),
+            'redirect_uri': self.access.origin + self.callback, 'code': single(request, 'code'),
             'code_verifier': session['verifier'], 'resource': self.access.settings.resource})
         response.raise_for_status()
-        identity, allowed = self.access.verify(response.json()['access_token'],
-                                               browser_client=self.settings.client_id)
+        return self.access.verify(response.json()['access_token'],
+                                  browser_client=self.settings.client_id, with_expiry=True)
+
+
+class BrowserLink(BrowserLogin):
+    def login(self, request, session):
+        identity, allowed, _ = self.exchange(request, session)
         if not allowed:
             raise PermissionError
         profile = self.access.admit(*identity)
         if profile is None:
             raise PermissionError
+        return self.begin(profile)
+
+    def begin(self, profile, *, account=False):
+        from eda_state import fatsecret_profile, pending_link
+        from eda_users import as_user
+
         with as_user(profile, data_dsn=self.access.data_dsn):
             state = fatsecret_profile()
             if state['token'] is not None:
@@ -111,7 +122,7 @@ class BrowserLink:
             grant, url = client.request_authorization(self.access.origin + CALLBACK)
             nonce = secrets.token_urlsafe(32)
             pending_link(hashlib.sha256(nonce.encode()).digest())
-            return self.redirect(url, stage=CALLBACK, profile=str(profile), nonce=nonce, grant=grant)
+            return self.redirect(url, stage=CALLBACK, profile=str(profile), nonce=nonce, grant=grant, account=account)
 
     def finish(self, request, session):
         from eda_state import fatsecret_profile, pending_link, save_fatsecret_token
@@ -129,6 +140,8 @@ class BrowserLink:
             client = FatSecretClient(profile_settings(state))
             token = client.exchange_authorization(session['grant'], verifier)
             save_fatsecret_token(token)
+        if session.get('account'):
+            return RedirectResponse('/account', status_code=303)
         return page('FatSecret подключён. Вернитесь в чат и проверьте статус подключения.')
 
     def handle(self, request):
@@ -150,9 +163,10 @@ class BrowserLink:
         except Exception:
             result = page('Подключение не подтверждено. Проверьте статус в Eda. Если аккаунт '
                           'ещё не подключён, начните заново.', status=400)
-        if path in (LOGIN, CALLBACK) and result.status_code != 303:
+        if path == CALLBACK or (path == LOGIN and result.status_code != 303):
             result.delete_cookie(COOKIE, secure=True, httponly=True, samesite='lax', path='/')
-        result.headers.update({'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+        result.headers.update({'Cache-Control': 'no-store',
+                               'Referrer-Policy': 'same-origin' if path == START else 'no-referrer',
                                'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; "
                                "frame-ancestors 'none'; base-uri 'none'; "
                                f"form-action 'self' {self.settings.authorize_url}",
