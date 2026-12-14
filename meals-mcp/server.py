@@ -8,9 +8,7 @@ from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 
 import psycopg
-from psycopg import sql
-from eda_users import bind_service, has_users
-from psycopg.rows import dict_row
+from eda_users import bind_service, has_users, storage_connection
 from psycopg.types.json import Jsonb
 from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel, Field
@@ -60,16 +58,9 @@ def grams(value):
 
 @contextmanager
 def _connection(write=False, snapshot=False):
-    if not DATABASE_URL:
-        raise RuntimeError('EDA_DATABASE_URL is required; start with Docker Compose')
     try:
-        with psycopg.connect(DATABASE_URL, row_factory=dict_row) as c:
-            if snapshot:
-                c.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
-            c.execute(sql.SQL('SET LOCAL search_path TO {}').format(sql.Identifier(SCHEMA)))
-            c.execute("SET LOCAL lock_timeout = '30s'")
-            if write:
-                c.execute('SELECT pg_advisory_xact_lock(734216090)')
+        with storage_connection(DATABASE_URL, SCHEMA, lock_key=734216090 if write else None,
+                                snapshot=snapshot) as c:
             yield c
     except psycopg.Error:
         raise RuntimeError('Ошибка хранилища блюд. Перечитайте данные перед повтором записи.') from None

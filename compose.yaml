@@ -108,6 +108,7 @@ services:
       pantry:
         condition: service_healthy
     environment:
+      EDA_OAUTH_DATA_ENABLED: ${EDA_OAUTH_DATA_ENABLED:-0}
       EDA_OAUTH_RESOURCE: ${EDA_OAUTH_RESOURCE:-}
       EDA_OAUTH_ISSUER: ${EDA_OAUTH_ISSUER:-}
       EDA_OAUTH_JWKS_URL: ${EDA_OAUTH_JWKS_URL:-}

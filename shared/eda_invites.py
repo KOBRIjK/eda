@@ -27,20 +27,24 @@ def normalize_email(value):
     return value.lower()
 
 
-def setup(c, password, role=ROLE):
-    """Run as the schema administrator after the explicit owner migration."""
-    if len(password) < 32 or not has_users(c):
-        raise ValueError('Owner migration and a dedicated password are required')
-    local_owner(c)
-    schema = sql.Identifier(c.execute('SELECT current_schema()').fetchone()[0])
-    login = sql.Identifier(role)
-    installed = c.execute("SELECT to_regclass(format('%I.eda_invitations',current_schema()))").fetchone()[0]
-    existing = c.execute("""
+def access_role(c, role):
+    return c.execute("""
         SELECT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole
             AND NOT rolcreatedb AND NOT rolreplication
             AND NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member=r.oid)
         FROM pg_roles r WHERE rolname=%s
     """, (role,)).fetchone()
+
+
+def setup(c, password, role=ROLE):
+    """Run as the schema administrator after the explicit owner migration."""
+    if len(password) < 32 or not has_users(c):
+        raise ValueError('Owner migration and a dedicated password are required')
+    local_owner(c, allow_invited=True)
+    schema = sql.Identifier(c.execute('SELECT current_schema()').fetchone()[0])
+    login = sql.Identifier(role)
+    installed = c.execute("SELECT to_regclass(format('%I.eda_invitations',current_schema()))").fetchone()[0]
+    existing = access_role(c, role)
     if installed:
         if existing != (True,):
             raise RuntimeError('Invalid access role')
@@ -93,10 +97,63 @@ def setup(c, password, role=ROLE):
     """).format(s=schema, login=login, verifier=sql.Literal(verifier)))
 
 
+def enable_data(c, role=ROLE):
+    """Explicit upgrade of a stage-3 installation. Leave all existing invitations intact."""
+    if access_role(c, role) != (True,):
+        raise RuntimeError('Expected the restricted access login')
+    local_owner(c, allow_invited=True)
+    schema = sql.Identifier(c.execute('SELECT current_schema()').fetchone()[0])
+    login = sql.Identifier(role)
+    c.execute(sql.SQL("""
+        LOCK TABLE {s}.eda_invitations IN SHARE ROW EXCLUSIVE MODE;
+        CREATE OR REPLACE FUNCTION {s}.eda_admit_data(p_issuer text, p_subject text, p_email text)
+            RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER
+            SET search_path = pg_catalog, pg_temp AS $body$
+        DECLARE
+            profile uuid;
+            identity_key text := jsonb_build_array(p_issuer, p_subject)::text;
+        BEGIN
+            -- eda_admit holds the invitation row lock until this transaction ends.
+            profile := {s}.eda_admit(p_issuer, p_subject, p_email);
+            IF profile IS NULL THEN RETURN NULL; END IF;
+            IF EXISTS (SELECT 1 FROM {s}.eda_invitations WHERE profile_id=profile AND owner_link) THEN
+                RETURN (SELECT id FROM {s}.users WHERE id=profile AND local_owner AND is_admin AND is_active);
+            END IF;
+            INSERT INTO {s}.users(id, email, auth_subject) VALUES (profile, p_email, identity_key)
+                ON CONFLICT DO NOTHING;
+            RETURN (SELECT id FROM {s}.users WHERE id=profile AND email=p_email
+                AND auth_subject=identity_key AND is_active AND NOT local_owner AND NOT is_admin);
+        END;
+        $body$;
+        REVOKE ALL ON FUNCTION {s}.eda_admit_data(text,text,text) FROM PUBLIC;
+        GRANT EXECUTE ON FUNCTION {s}.eda_admit_data(text,text,text) TO {login};
+
+        CREATE OR REPLACE FUNCTION {s}.eda_invited() RETURNS boolean
+            LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $body$
+            SELECT EXISTS (SELECT 1 FROM {s}.eda_invitations
+                WHERE profile_id=NULLIF(current_setting('eda.user_id', true),'')::uuid
+                    AND accepted_at IS NOT NULL AND revoked_at IS NULL)
+        $body$;
+        REVOKE ALL ON FUNCTION {s}.eda_invited() FROM PUBLIC;
+        GRANT EXECUTE ON FUNCTION {s}.eda_invited() TO {login};
+        DROP POLICY IF EXISTS require_invitation ON {s}.users;
+        CREATE POLICY require_invitation ON {s}.users AS RESTRICTIVE FOR SELECT TO {login}
+            USING ({s}.eda_invited());
+
+        GRANT SELECT (id, is_active) ON {s}.users TO {login};
+        GRANT SELECT, INSERT ON {s}.stock, {s}.events, {s}.operations,
+            {s}.meals, {s}.meal_ingredients, {s}.meal_operations TO {login};
+        GRANT UPDATE (quantity, nutrition, revision, updated_at) ON {s}.stock TO {login};
+        GRANT UPDATE (result) ON {s}.operations TO {login};
+        GRANT UPDATE (name, grams, date, meal, note, revision, updated_at) ON {s}.meals TO {login};
+        GRANT DELETE ON {s}.meal_ingredients TO {login}
+    """).format(s=schema, login=login))
+
+
 def manage(c, action, email, issuer):
     email = normalize_email(email)
     if action in ('invite', 'invite-owner'):
-        owner = local_owner(c) if action == 'invite-owner' else None
+        owner = local_owner(c, allow_invited=True) if action == 'invite-owner' else None
         result = c.execute("""
             INSERT INTO eda_invitations(email,issuer,profile_id,owner_link)
             VALUES (%s,%s,COALESCE(%s::uuid,gen_random_uuid()),%s)
@@ -131,6 +188,9 @@ def main():
             if action == 'setup':
                 setup(c, os.environ['EDA_ACCESS_PASSWORD'])
                 result = 'ready'
+            elif action == 'enable-data':
+                enable_data(c)
+                result = 'data ready'
             else:
                 result = manage(c, action, input('Email: ').strip(), issuer)
     except Exception:

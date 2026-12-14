@@ -1,5 +1,6 @@
 """Only synthetic credentials, offline JWKS and disposable PostgreSQL schemas."""
 import asyncio
+import json
 import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -14,8 +15,9 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
-from eda_access import METADATA, SCOPE, Settings, create_app
-from eda_invites import manage, setup
+from eda_access import DATA_SCOPE, METADATA, SCOPE, Settings, create_app
+from eda_invites import enable_data, manage, setup
+from eda_users import as_user, bind_user
 from test_users import database, migration
 
 RESOURCE = 'https://eda.example.invalid/mcp'
@@ -29,37 +31,28 @@ def access(database):
     d = database
     role = 'oauth_test_' + uuid4().hex
     password = secrets.token_hex(24)
-    try:
-        with psycopg.connect(d.admin) as c:
-            with pytest.raises(ValueError):
-                setup(c, password, role)
-            migration.migrate_owner(c)
-            c.commit()
+    with psycopg.connect(d.admin) as c:
+        with pytest.raises(ValueError):
             setup(c, password, role)
-            setup(c, password, role)
-            schema = c.execute('SELECT current_schema()').fetchone()[0]
-        d.login = make_conninfo(d.admin, user=role, password=password, options=f'-csearch_path={schema}')
+        migration.migrate_owner(c)
+        c.commit()
+        setup(c, password, role)
+        setup(c, password, role)
+        schema = c.execute('SELECT current_schema()').fetchone()[0]
+    d.login = make_conninfo(d.admin, user=role, password=password, options=f'-csearch_path={schema}')
 
-        def admit(issuer, sub, email):
-            with psycopg.connect(d.login) as c:
-                return c.execute('SELECT eda_admit(%s,%s,%s)', (issuer, sub, email)).fetchone()[0]
+    def admit(issuer, sub, email):
+        with psycopg.connect(d.login) as c:
+            return c.execute('SELECT eda_admit(%s,%s,%s)', (issuer, sub, email)).fetchone()[0]
 
-        def admin(action, email=MAIL):
-            with psycopg.connect(d.admin) as c:
-                return manage(c, action, email, ISSUER)
-
-        d.admit, d.manage = admit, admin
-        yield d
-    finally:
+    def admin(action, email=MAIL):
         with psycopg.connect(d.admin) as c:
-            # Drop only grants in this test's schema, before the fixture drops that schema.
-            if c.execute('SELECT 1 FROM pg_roles WHERE rolname=%s', (role,)).fetchone():
-                schema = c.execute('SELECT current_schema()').fetchone()[0]
-                c.execute(sql.SQL('REVOKE EXECUTE ON FUNCTION eda_admit(text,text,text) FROM {}')
-                          .format(sql.Identifier(role)))
-                c.execute(sql.SQL('REVOKE USAGE ON SCHEMA {} FROM {}')
-                          .format(sql.Identifier(schema), sql.Identifier(role)))
-                c.execute(sql.SQL('DROP ROLE {}').format(sql.Identifier(role)))
+            return manage(c, action, email, ISSUER)
+
+    d.admit, d.manage = admit, admin
+    d.oauth_role = role
+    d.extra_roles.append(role)
+    return d
 
 
 def test_limited_login_expiry_and_owner(access):
@@ -102,19 +95,8 @@ def test_atomic_claim_and_revoke(access):
 
 
 def test_mcp_authorization(access, monkeypatch):
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     app = create_app(CONFIG, access.admit)
-    monkeypatch.setattr(app.keys, 'get_signing_key', lambda kid: SimpleNamespace(key=key.public_key()))
-
-    def bearer(**overrides):
-        now = int(time.time())
-        claims = dict(iss=ISSUER, aud=RESOURCE, sub='account', iat=now, exp=now+300,
-                      client_id='test', scope=SCOPE, email=MAIL.upper(), email_verified=True)
-        typ = overrides.pop('typ', 'at+jwt')
-        signer = overrides.pop('signer', key)
-        token = jwt.encode({**claims, **overrides}, signer, algorithm='RS256',
-                           headers={'kid': 'key', 'typ': typ})
-        return {'Authorization': 'Bearer ' + token}
+    bearer = offline_signer(app, monkeypatch)
 
     async def exercise(client):
         rpc = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}
@@ -158,3 +140,146 @@ def test_settings_require_https_and_fixed_path():
     for value in ['http://example.invalid/mcp', 'https://example.invalid/other', RESOURCE + '?x=y']:
         with pytest.raises(ValueError):
             Settings(value, ISSUER, CONFIG.jwks)
+
+
+def offline_signer(app, monkeypatch):
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    monkeypatch.setattr(app.keys, 'get_signing_key', lambda kid: SimpleNamespace(key=key.public_key()))
+
+    def bearer(**overrides):
+        now = int(time.time())
+        claims = dict(iss=ISSUER, aud=RESOURCE, sub='account', iat=now, exp=now+300,
+                      client_id='test', scope=SCOPE, email=MAIL.upper(), email_verified=True)
+        typ = overrides.pop('typ', 'at+jwt')
+        signer = overrides.pop('signer', key)
+        token = jwt.encode({**claims, **overrides}, signer, algorithm='RS256',
+                           headers={'kid': 'key', 'typ': typ})
+        return {'Authorization': 'Bearer ' + token}
+
+    return bearer
+
+
+def test_data_permissions_and_revocation(access):
+    d = access
+    d.manage('invite')
+    profile = d.admit(ISSUER, 'friend', MAIL)
+    with psycopg.connect(d.admin) as c:
+        enable_data(c, d.oauth_role)
+        enable_data(c, d.oauth_role)
+    with psycopg.connect(d.login) as c:
+        assert c.execute('SELECT eda_admit_data(%s,%s,%s)', (ISSUER, 'friend', MAIL)).fetchone()[0] == profile
+        assert not c.execute('SELECT * FROM stock').fetchall()
+    for statement in ('SELECT * FROM connector_state', 'SELECT * FROM eda_invitations',
+                      'SELECT email FROM users', 'UPDATE users SET is_admin=true',
+                      'DELETE FROM stock', 'UPDATE events SET reason=reason'):
+        with psycopg.connect(d.login) as c, pytest.raises(psycopg.errors.InsufficientPrivilege):
+            c.execute(statement)
+    with as_user(profile), psycopg.connect(d.login) as c:
+        assert bind_user(c)
+    d.manage('revoke')
+    with as_user(profile), psycopg.connect(d.login) as c, pytest.raises(PermissionError):
+        bind_user(c)
+    # Revocation must not disable the local owner or erase the guest's data.
+    assert d.p.pantry_status()['stock_batches'] == 0
+    with psycopg.connect(d.admin) as c:
+        assert c.execute('SELECT count(*) FROM users').fetchone()[0] == 2
+
+
+def test_authenticated_pantry_and_meals(access, monkeypatch):
+    d = access
+    owner_email = 'owner@example.invalid'
+    other_email = 'second@example.invalid'
+    d.manage('invite-owner', owner_email)
+    d.manage('invite')
+    d.manage('invite', other_email)
+    first_id = d.admit(ISSUER, 'a', MAIL)  # Already accepted before the upgrade.
+    local = d.p.receive_stock([d.p.StockInput(name='local', unit='g')], 'same', 'test')['items']
+    with psycopg.connect(d.admin) as c:
+        enable_data(c, d.oauth_role)
+    app = create_app(CONFIG, data_dsn=d.login)
+    bearer = offline_signer(app, monkeypatch)
+    scopes = SCOPE + ' ' + DATA_SCOPE
+    owner = bearer(sub='owner', email=owner_email, scope=scopes)
+    a = bearer(sub='a', email=MAIL, scope=scopes)
+    b = bearer(sub='b', email=other_email, scope=scopes)
+    b['X-User-Id'] = str(first_id)
+
+    async def exercise(client):
+        async def rpc(headers, method, params=None, status=200):
+            body = {'jsonrpc': '2.0', 'id': 1, 'method': method}
+            if params is not None:
+                body['params'] = params
+            response = await client.post('/mcp', json=body, headers=headers)
+            assert response.status_code == status
+            assert str(first_id) not in response.text and str(d.owner) not in response.text
+            if status == 200:
+                return response.json()['result']
+
+        async def call(headers, name, fail=False, **arguments):
+            result = await rpc(headers, 'tools/call', {'name': name, 'arguments': arguments})
+            assert result['isError'] is fail, name
+            if not fail:
+                return json.loads(result['content'][0]['text'])
+
+        meta = (await client.get(METADATA)).json()
+        assert meta['scopes_supported'] == [SCOPE, DATA_SCOPE]
+        await rpc(bearer(sub='a'), 'tools/list', status=403)
+        tools = (await rpc(a, 'tools/list'))['tools']
+        assert {t['name'] for t in tools} == {
+            'account_status', 'pantry_status', 'list_stock', 'stock_history', 'receive_stock',
+            'calculate_stock_nutrition', 'set_stock_nutrition', 'change_stock',
+            'meals_status', 'get_meal', 'list_meals', 'save_meals'}
+        assert all('user_id' not in t['inputSchema']['properties'] for t in tools)
+        assert (await call(owner, 'list_stock'))['items'] == local
+        assert (await call(a, 'pantry_status'))['stock_batches'] == 0
+        assert (await call(b, 'meals_status'))['count'] == 0
+
+        async def seed(headers, label):
+            items = [{'name': label, 'unit': 'g', 'quantity': '100'}]
+            args = dict(items=items, operation_key='same', reason='test')
+            item = (await call(headers, 'receive_stock', **args))['items'][0]
+            assert (await call(headers, 'receive_stock', **args))['already_applied']
+            meal = {'name': label, 'ingredients': [{'name': label, 'grams': '5'}]}
+            saved = await call(headers, 'save_meals', items=[meal], operation_key='same')
+            return item['id'], saved['items'][0]['id']
+
+        (aid, meal_id), (bid, _) = await asyncio.gather(seed(a, 'A'), seed(b, 'B'))
+        assert aid != bid
+        assert [x['name'] for x in (await call(b, 'list_stock'))['items']] == ['B']
+        assert (await call(b, 'stock_history', stock_id=aid))['events'] == []
+        await call(b, 'calculate_stock_nutrition', fail=True, stock_id=aid, quantity='5')
+        changes = [{'stock_id': i, 'quantity': '10', 'action': 'consume'} for i in [bid, aid]]
+        await call(b, 'change_stock', fail=True, changes=changes, operation_key='mix', reason='test')
+        assert (await call(b, 'list_stock'))['items'][0]['quantity'] == '100'
+        await call(a, 'change_stock', changes=changes[1:], operation_key='eat', reason='test')
+        await call(a, 'set_stock_nutrition', stock_id=aid, expected_revision=2,
+                   nutrition={'basis_quantity': '100', 'calories_kcal': '30', 'source': 'label'},
+                   operation_key='label', reason='test')
+        nutrition = await call(a, 'calculate_stock_nutrition', stock_id=aid, quantity='50')
+        assert float(nutrition['portion_nutrition']['calories_kcal']) == 15
+        await call(b, 'get_meal', fail=True, meal_id=meal_id)
+        update = dict(name='Updated', meal_id=meal_id, expected_revision=1,
+                      ingredients=[{'name': 'new'}])
+        await call(b, 'save_meals', fail=True, items=[update], operation_key='edit')
+        await call(a, 'save_meals', items=[update], operation_key='edit')
+        assert (await call(a, 'get_meal', meal_id=meal_id))['revision'] == 2
+        assert (await call(b, 'list_meals'))['items'][0]['name'] == 'B'
+        d.manage('revoke')
+        await rpc(a, 'tools/list', status=403)
+        with psycopg.connect(d.admin) as c:
+            c.execute('UPDATE users SET is_active=false WHERE email=%s', (other_email,))
+        await rpc(b, 'tools/list', status=403)
+        assert (await call(owner, 'list_stock'))['items'] == local
+
+    async def run():
+        async with app.app.router.lifespan_context(app.app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=RESOURCE[:-4],
+                                         headers={'Accept': 'application/json, text/event-stream'}) as client:
+                await exercise(client)
+
+    asyncio.run(run())
+    assert d.p.list_stock()['items'] == local
+    assert d.m.list_meals()['total'] == 0
+    with psycopg.connect(d.admin) as c:
+        enable_data(c, d.oauth_role)
+        assert c.execute('SELECT count(*) FROM users').fetchone()[0] == 3
