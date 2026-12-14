@@ -33,6 +33,7 @@ def database(monkeypatch, tmp_path):
         c.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(schema)))
         c.execute(sql.SQL('CREATE ROLE {} NOLOGIN').format(sql.Identifier(role)))
     owner = uuid4()
+    extra_roles = []
     try:
         admin = make_conninfo(base, options=f'-csearch_path={schema}')
         runtime = make_conninfo(base, options=f'-csearch_path={schema} -crole={role}')
@@ -44,10 +45,13 @@ def database(monkeypatch, tmp_path):
         pantry.initialize()
         meals.initialize()
         monkeypatch.setattr(migration, 'uuid4', lambda: owner)
-        yield SimpleNamespace(p=pantry, m=meals, admin=admin, runtime=runtime, role=role, owner=owner)
+        yield SimpleNamespace(p=pantry, m=meals, admin=admin, runtime=runtime, role=role, owner=owner,
+                              extra_roles=extra_roles)
     finally:
         with psycopg.connect(base) as c:
             c.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(schema)))
+            for extra in extra_roles:
+                c.execute(sql.SQL('DROP ROLE {}').format(sql.Identifier(extra)))
             c.execute(sql.SQL('DROP ROLE {}').format(sql.Identifier(role)))
             c.execute(sql.SQL('DROP ROLE IF EXISTS {}').format(sql.Identifier(migration.local_role(owner))))
 

@@ -4,23 +4,27 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from uuid import UUID
 
+import psycopg
 from psycopg import sql
-from psycopg.rows import tuple_row
+from psycopg.rows import dict_row, tuple_row
 
 DATA_TABLES = ('stock', 'operations', 'events', 'meals', 'meal_ingredients',
                'meal_operations', 'connector_state')
 _user = ContextVar[UUID | None]('eda_user', default=None)
+_request_db = ContextVar[str | None]('eda_request_db', default=None)
 
 
 @contextmanager
-def as_user(user_id: UUID):
+def as_user(user_id: UUID, *, data_dsn=None):
     """For trusted server code only. Never expose the ID as an MCP parameter."""
     if not isinstance(user_id, UUID):
         raise ValueError('Expected an internal user UUID')
     token = _user.set(user_id)
+    database = _request_db.set(data_dsn)
     try:
         yield
     finally:
+        _request_db.reset(database)
         _user.reset(token)
 
 
@@ -31,15 +35,26 @@ def has_users(c) -> bool:
         """).fetchone()[0]
 
 
-def local_owner(c) -> UUID:
-    """Only the local Compose administrator can select the sole unlinked profile."""
+def local_owner(c, *, allow_invited=False) -> UUID:
+    """Only local services may coexist with verified, non-admin guest profiles."""
     with c.cursor(row_factory=tuple_row) as cur:
         if cur.execute("SELECT row_security_active('users')").fetchone()[0]:
             raise PermissionError('Local owner lookup requires the local administrator')
         rows = cur.execute("""
             SELECT id FROM users WHERE local_owner AND is_admin AND is_active
-                AND (SELECT count(*) FROM users) = 1
         """).fetchall()
+        if cur.execute('SELECT 1 FROM users WHERE NOT local_owner LIMIT 1').fetchone():
+            enabled = allow_invited and cur.execute("""
+                SELECT to_regprocedure(format('%I.eda_admit_data(text,text,text)', current_schema()))
+            """).fetchone()[0]
+            if not enabled or cur.execute("""
+                SELECT 1 FROM users u WHERE NOT u.local_owner AND (u.is_admin OR NOT EXISTS (
+                    SELECT 1 FROM eda_invitations i WHERE i.profile_id=u.id AND NOT i.owner_link
+                        AND i.accepted_at IS NOT NULL AND i.email=u.email
+                        AND u.auth_subject=jsonb_build_array(i.issuer, i.subject)::text
+                )) LIMIT 1
+            """).fetchone():
+                raise PermissionError('Unrecognized profile in local storage')
         if len(rows) != 1:
             raise PermissionError('Expected exactly one active local owner')
         return rows[0][0]
@@ -49,10 +64,28 @@ def local_role(owner: UUID) -> str:
     return 'eda_local_' + owner.hex
 
 
+@contextmanager
+def storage_connection(database_url, schema, *, lock_key=None, snapshot=False):
+    """The OAuth connection always uses its own restricted login and search path."""
+    request_db = _request_db.get()
+    dsn = database_url if request_db is None else request_db
+    if not dsn:
+        raise RuntimeError('Database configuration is required')
+    with psycopg.connect(dsn, row_factory=dict_row) as c:
+        if snapshot:
+            c.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+        if request_db is None:
+            c.execute(sql.SQL('SET LOCAL search_path TO {}').format(sql.Identifier(schema)))
+        c.execute("SET LOCAL lock_timeout = '30s'")
+        if lock_key is not None:
+            c.execute('SELECT pg_advisory_xact_lock(%s::bigint)', (lock_key,))
+        yield c
+
+
 def bind_service(c) -> bool:
     """The local stack explicitly opts in. Never substitute a different authenticated user."""
     if os.environ.get('EDA_LOCAL_OWNER_MODE') == '1' and _user.get() is None and has_users(c):
-        owner = local_owner(c)
+        owner = local_owner(c, allow_invited=True)
         c.execute(sql.SQL('SET LOCAL ROLE {}').format(sql.Identifier(local_role(owner))))
         with as_user(owner):
             return bind_user(c)

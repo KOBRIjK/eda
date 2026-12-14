@@ -9,6 +9,8 @@ import psycopg
 import uvicorn
 from jwt.exceptions import PyJWKClientConnectionError
 from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
+from psycopg.conninfo import make_conninfo
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
@@ -16,6 +18,7 @@ from eda_invites import ROLE, https_url, normalize_email
 from eda_users import as_user
 
 SCOPE = 'eda:access'
+DATA_SCOPE = 'eda:data'
 METADATA = '/.well-known/oauth-protected-resource'
 
 
@@ -33,12 +36,15 @@ class Settings:
 
 
 class Access:
-    def __init__(self, app, settings, admit):
+    def __init__(self, app, settings, admit, data_dsn):
+        self.data_dsn = data_dsn
+        self.scopes = [SCOPE, DATA_SCOPE] if data_dsn else [SCOPE]
         self.app = app
         self.settings = settings
         self.admit = admit
         self.origin = settings.resource.removesuffix('/mcp')
-        self.challenge = f'Bearer resource_metadata="{self.origin}{METADATA}/mcp", scope="{SCOPE}"'
+        required = ' '.join(self.scopes)
+        self.challenge = f'Bearer resource_metadata="{self.origin}{METADATA}/mcp", scope="{required}"'
         self.keys = jwt.PyJWKClient(settings.jwks, timeout=5, lifespan=300)
 
     def verify(self, token):
@@ -54,7 +60,7 @@ class Access:
         if not isinstance(claims['sub'], str) or not 1 <= len(claims['sub'].strip()) <= 512:
             raise ValueError('Invalid subject')
         scopes = claims.get('scope')
-        if (not isinstance(scopes, str) or SCOPE not in scopes.split()
+        if (not isinstance(scopes, str) or not set(self.scopes).issubset(scopes.split())
                 or claims.get('email_verified') is not True):
             raise PermissionError
         return claims['iss'], claims['sub'], normalize_email(claims.get('email'))
@@ -65,7 +71,7 @@ class Access:
         if request.url.path in (METADATA, METADATA + '/mcp') and request.method == 'GET':
             return JSONResponse({'resource': self.settings.resource,
                                  'authorization_servers': [self.settings.issuer],
-                                 'scopes_supported': [SCOPE], 'bearer_methods_supported': ['header']})
+                                 'scopes_supported': self.scopes, 'bearer_methods_supported': ['header']})
         if request.url.path != '/mcp':
             return JSONResponse({'error': 'not_found'}, 404)
         unauthorized = JSONResponse({'error': 'invalid_token'}, 401,
@@ -103,25 +109,50 @@ class Access:
             return await result(scope, receive, send)
         clean = [(name, value) for name, value in scope['headers']
                  if name.lower() not in (b'authorization', b'cookie', b'x-user-id')]
-        with as_user(result):
+        with as_user(result, data_dsn=self.data_dsn):
             await self.app(dict(scope, headers=clean), receive, send)
 
 
-def admit(issuer, subject, email):
-    with psycopg.connect(host='postgres', dbname='eda', user=ROLE,
-                         password=os.environ['EDA_ACCESS_PASSWORD'], connect_timeout=5) as c:
-        return c.execute('SELECT public.eda_admit(%s,%s,%s)', (issuer, subject, email)).fetchone()[0]
+def access_database():
+    return make_conninfo(host='postgres', dbname='eda', user=ROLE, options='-csearch_path=public',
+                         password=os.environ['EDA_ACCESS_PASSWORD'], connect_timeout=5)
 
 
-def create_app(settings, resolve=admit):
+def register_data_tools(mcp):
+    from meals import server as meals
+    from pantry import server as pantry
+
+    # Deliberately omit backup_pantry, administrative tools and external connectors.
+    reads = (pantry.pantry_status, pantry.list_stock, pantry.stock_history,
+             pantry.calculate_stock_nutrition, meals.meals_status, meals.get_meal, meals.list_meals)
+    writes = (pantry.receive_stock, pantry.change_stock, pantry.set_stock_nutrition, meals.save_meals)
+    for tool in (*reads, *writes):
+        mcp.add_tool(tool, annotations=ToolAnnotations(
+            readOnlyHint=tool in reads, destructiveHint=tool in writes and tool != pantry.receive_stock,
+            idempotentHint=True, openWorldHint=False))
+
+
+def create_app(settings, resolve=None, *, data_dsn=None):
+    if data_dsn is not None and (not data_dsn or resolve is not None):
+        raise ValueError('Data access requires the restricted database login')
+    if resolve is None:
+        dsn = data_dsn or access_database()
+        query = ('SELECT eda_admit_data(%s,%s,%s)' if data_dsn else 'SELECT eda_admit(%s,%s,%s)')
+
+        def resolve(issuer, subject, email):
+            with psycopg.connect(dsn) as c:
+                return c.execute(query, (issuer, subject, email)).fetchone()[0]
+
     mcp = FastMCP('eda-access', host='0.0.0.0', stateless_http=True, json_response=True)
+    if data_dsn:
+        register_data_tools(mcp)
 
     @mcp.tool()
     def account_status() -> dict:
         """Проверить авторизацию и действующее приглашение Eda."""
         return {'authenticated': True, 'access': 'invited'}
 
-    return Access(mcp.streamable_http_app(), settings, resolve)
+    return Access(mcp.streamable_http_app(), settings, resolve, data_dsn)
 
 
 if __name__ == '__main__':
@@ -130,7 +161,10 @@ if __name__ == '__main__':
             raise ValueError
         config = Settings(os.environ['EDA_OAUTH_RESOURCE'], os.environ['EDA_OAUTH_ISSUER'],
                           os.environ['EDA_OAUTH_JWKS_URL'])
-        app = create_app(config)
+        enabled = os.getenv('EDA_OAUTH_DATA_ENABLED', '0')
+        if enabled not in ('0', '1'):
+            raise ValueError
+        app = create_app(config, data_dsn=access_database() if enabled == '1' else None)
     except Exception:
         raise SystemExit('Invalid or missing Eda access configuration.') from None
     uvicorn.run(app, host='0.0.0.0', port=8004, access_log=False, proxy_headers=False)
