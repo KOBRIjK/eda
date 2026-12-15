@@ -7,8 +7,13 @@
 ## Подготовка
 
 Соберите образ из корня репозитория командой `docker compose build identity`.
-Для локальных тестов в каталоге identity используйте Node 24, `pnpm install --frozen-lockfile`
-и `node --test`. Во время сборки тесты запускаются автоматически, без внешних аккаунтов.
+Сервис использует Python 3.12, Starlette и обработчики OAuth из Python SDK MCP.
+Для локальных тестов установите `docker/requirements.txt` в отдельное окружение.
+Из корня в PowerShell выполните `$env:PYTHONPATH="identity;shared"` и
+`python -m unittest discover -s identity -v`. Сборка также запускает тесты
+без внешних аккаунтов, включая проверку токенов через BearerGate Eda.
+Формат config.json, ключи, хеши scrypt и привязки сохранены. Для существующего
+файла повторно выполнять init не нужно.
 
 Секреты храните за пределами релиза. Укажите в окружении Compose абсолютный путь
 `EDA_IDENTITY_DIR`. В нём должен находиться `config.json` с закрытым ключом, ключами cookies
@@ -25,7 +30,7 @@ umask 077
 mkdir -p "$EDA_IDENTITY_DIR"
 identity_admin() {
   docker compose run --rm --no-deps -T --user 0:0 \
-    -v "$EDA_IDENTITY_DIR:/state" -e EDA_IDENTITY_DIR=/state identity node admin.mjs "$@"
+    -v "$EDA_IDENTITY_DIR:/state" -e EDA_IDENTITY_DIR=/state identity python admin.py "$@"
 }
 identity_admin init
 ```
@@ -88,7 +93,7 @@ EDA_LINK_TOKEN_URL=https://eda.ibiskander.ru/token
 не отозван через Eda.
 
 Используйте один процесс. Временное состояние входа, сессии и согласия находятся
-в памяти oidc-provider. Перезапуск прерывает незавершённый вход и требует новой авторизации.
+в памяти процесса Python. Перезапуск прерывает незавершённый вход и требует новой авторизации.
 Это ограничение пилотной установки. Перед масштабированием нужен общий адаптер хранилища.
 Выход из кабинета завершает его локальную сессию. Для завершения сессии провайдера
 используйте /session/end. На общем устройстве закройте и сессию внешнего провайдера.

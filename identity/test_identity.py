@@ -1,0 +1,199 @@
+import copy
+import re
+import time
+import unittest
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import jwt
+from starlette.testclient import TestClient
+
+import social
+from accounts import Accounts, add_user, binding, initial, random_id
+from eda_oauth import BearerGate, Settings
+from oauth import BROWSER, ISSUER, MAIN, LAVKA
+from server import create_app
+
+EMAIL = 'person@example.org'
+PASSWORD = random_id()
+ORIGIN = {'Origin': ISSUER}
+CLIENT = 'mcp-test'
+CALLBACK = 'https://client.example/callback'
+
+
+def query(response):
+    return {k: v[0] for k, v in parse_qs(urlsplit(response.headers['location']).query).items()}
+
+
+def csrf(response):
+    return re.search(r'name="uid" value="([^"]+)"', response.text)[1]
+
+
+class LoginTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.config = initial()
+        add_user(cls.config, EMAIL, PASSWORD)
+        cls.user = cls.config['users'][0]
+        for name in ('google', 'yandex'):
+            cls.user[name] = binding(cls.config, name, '123')
+        cls.config['clients'].append(dict(id=CLIENT, redirects=[CALLBACK]))
+        cls.google = initial()['key']
+
+    def external(self, req):
+        self.assertEqual(req.url.scheme, 'https')
+        if req.url.host == 'www.googleapis.com':
+            return httpx.Response(200, json={'keys': [{k: self.google[k] for k in ('kid','kty','n','e','alg')}]})
+        if req.url.host == 'login.yandex.ru':
+            self.assertTrue(req.headers['Authorization'].startswith('OAuth '))
+            return httpx.Response(200, json=dict(id=self.subject, client_id=self.yandex_client))
+        data = parse_qs(req.content.decode())
+        self.assertTrue(social.challenge(data['code_verifier'][0]) == self.external_params['code_challenge'])
+        if req.url.host == 'oauth.yandex.ru':
+            return httpx.Response(200, json={'access_token': random_id()})
+        self.assertEqual(req.url.host, 'oauth2.googleapis.com')
+        now = int(time.time())
+        token = jwt.encode(dict(iss='https://accounts.google.com', sub=self.subject, iat=now,
+                                exp=now+300, aud='google', nonce=self.external_params['nonce']),
+                           jwt.PyJWK.from_dict(self.google).key, algorithm='RS256',
+                           headers={'kid': self.google['kid']})
+        return httpx.Response(200, json={'id_token': token})
+
+    def setUp(self):
+        env = dict(GOOGLE_CLIENT_ID='google', GOOGLE_CLIENT_SECRET=random_id(),
+                   YANDEX_CLIENT_ID='yandex', YANDEX_CLIENT_SECRET=random_id())
+        self.subject, self.yandex_client = '123', 'yandex'
+        app = create_app(self.config, env, httpx.MockTransport(self.external))
+        self.web = self.enterContext(TestClient(app, base_url=ISSUER, follow_redirects=False))
+        self.verifier = random_id()
+        self.params = dict(client_id=BROWSER, redirect_uri=ISSUER+'/account/callback',
+                           resource=MAIN, response_type='code', scope='eda:access eda:data',
+                           state=random_id(), code_challenge_method='S256',
+                           code_challenge=social.challenge(self.verifier))
+
+    def begin(self):
+        result = self.web.get('/auth', params=self.params)
+        self.assertEqual(result.status_code, 302)
+        page = self.web.get(result.headers['location'])
+        self.assertIn('Яндекс ID', page.text)
+        self.assertIn('Google', page.text)
+        return csrf(page)
+
+    def post(self, uid, action, **data):
+        return self.web.post('/login', headers=ORIGIN, data=dict(uid=uid, action=action, **data))
+
+    def start_social(self, name):
+        response = self.post(self.begin(), name)
+        self.external_params = query(response)
+        self.assertEqual(self.external_params['redirect_uri'], ISSUER+'/login/'+name)
+        return dict(state=self.external_params['state'], code=random_id())
+
+    def grant(self, name):
+        if name == 'password':
+            response = self.post(self.begin(), name, email=EMAIL, password=PASSWORD)
+        else:
+            params = self.start_social(name)
+            url = '/login/'+name
+            self.assertEqual(self.web.get(url, params={**params, 'state':'wrong'}).status_code, 400)
+            response = self.web.get(url, params=params)
+            self.assertEqual(self.web.get(url, params=params).status_code, 400)
+        self.assertEqual(response.status_code, 303)
+        page = self.web.get('/login')
+        self.assertIn('Разрешить доступ', page.text)
+        uid = csrf(page)
+        result = query(self.post(uid, 'allow'))
+        self.assertEqual(self.post(uid, 'allow').status_code, 400)
+        self.assertTrue(result['state'] == self.params['state'])
+        self.assertEqual(result['iss'], ISSUER)
+        return dict(grant_type='authorization_code', client_id=self.params['client_id'],
+                    redirect_uri=self.params['redirect_uri'], resource=self.params['resource'],
+                    code=result['code'], code_verifier=self.verifier)
+
+    def verify_flow(self, name):
+        form = self.grant(name)
+        for changes in (dict(code_verifier=random_id()), dict(resource='https://other.example/mcp'),
+                        dict(redirect_uri=ISSUER+'/fatsecret/login')):
+            self.assertEqual(self.web.post('/token', data={**form, **changes}).status_code, 400)
+        response = self.web.post('/token', data=form)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.web.post('/token', data=form).status_code, 400)
+        token = response.json()['access_token']
+        settings = Settings(MAIN, ISSUER, ISSUER+'/jwks')
+        gate = BearerGate(None, settings, None, path=form['resource'][len(ISSUER):],
+                          required=self.params['scope'].split())
+        keys = self.web.get('/jwks').json()
+        self.assertNotIn('d', keys['keys'][0])
+        with patch.object(gate.keys, 'fetch_data', return_value=keys):
+            identity, _ = gate.verify(token, browser_client=form['client_id'])
+            self.assertEqual(identity, (ISSUER, self.user['id'], EMAIL))
+            gate.resource = MAIN if form['resource'] == LAVKA else LAVKA
+            with self.assertRaises(jwt.InvalidAudienceError):
+                gate.verify(token)
+
+    def test_password(self):
+        self.verify_flow('password')
+
+    def test_google(self):
+        self.verify_flow('google')
+
+    def test_yandex(self):
+        self.verify_flow('yandex')
+
+    def test_lavka(self):
+        self.params.update(resource=LAVKA, client_id=CLIENT, redirect_uri=CALLBACK, scope='eda:lavka')
+        self.verify_flow('password')
+
+    def test_mcp(self):
+        self.params.update(client_id=CLIENT, redirect_uri=CALLBACK, scope='eda:access eda:data eda:fatsecret')
+        self.verify_flow('password')
+
+    def test_discovery(self):
+        for path in ('oauth-authorization-server', 'openid-configuration'):
+            meta = self.web.get('/.well-known/'+path).json()
+            self.assertEqual(meta['issuer'], ISSUER)
+            self.assertEqual(meta['jwks_uri'], ISSUER+'/jwks')
+            self.assertEqual(meta['code_challenge_methods_supported'], ['S256'])
+
+    def test_reject_invalid_requests(self):
+        for changes in (dict(resource=LAVKA, scope='eda:lavka'), dict(scope='eda:lavka'),
+                        dict(redirect_uri=ISSUER+'/other'), dict(code_challenge_method='plain'),
+                        dict(code_challenge=''), dict(resource='https://other.example/mcp')):
+            self.assertEqual(self.web.get('/auth', params={**self.params, **changes}).status_code, 400)
+        uid = self.begin()
+        self.assertEqual(self.web.post('/login', data=dict(uid=uid, action='allow')).status_code, 400)
+        self.assertEqual(self.post(uid, 'allow').status_code, 400)
+        self.assertEqual(self.post(uid, 'password', email=EMAIL, password='wrong').status_code, 401)
+
+    def test_logout(self):
+        self.grant('password')
+        uid = csrf(self.web.get('/session/end'))
+        self.web.post('/session/end', headers=ORIGIN, data=dict(uid=uid))
+        self.begin()
+
+    def test_google_nonce(self):
+        params = self.start_social('google')
+        self.external_params['nonce'] = 'wrong'
+        self.assertEqual(self.web.get('/login/google', params=params).status_code, 400)
+
+    def test_yandex_client(self):
+        self.yandex_client = 'wrong'
+        params = self.start_social('yandex')
+        self.assertEqual(self.web.get('/login/yandex', params=params).status_code, 400)
+
+    def test_unbound(self):
+        self.subject = 'not-linked'
+        params = self.start_social('google')
+        response = self.web.get('/login/google', params=params)
+        self.assertIn('Аккаунт не привязан', response.text)
+        self.assertIn('Войти', self.web.get('/login').text)
+
+    def test_configuration(self):
+        self.assertFalse(social.providers({}))
+        with self.assertRaises(ValueError):
+            social.providers({'GOOGLE_CLIENT_ID':'google'})
+        for extra in (dict(verifiedByAdmin=False), dict(yandex=self.user['google'])):
+            config = copy.deepcopy(self.config)
+            config['users'][0].update(extra)
+            with self.assertRaises(ValueError):
+                Accounts(config)
