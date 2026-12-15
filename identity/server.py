@@ -17,7 +17,7 @@ import social
 from accounts import Accounts, binding, load, random_id
 from oauth import FLOW_COOKIE, ISSUER, Issuer, Temporary, error, unique
 
-SESSION = '__Host-eda-login'
+SESSION = '__Host-eda-identity'
 template = Environment(loader=FileSystemLoader(Path(__file__).parent), autoescape=True).get_template('page.html')
 
 
