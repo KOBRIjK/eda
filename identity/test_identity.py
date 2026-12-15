@@ -134,6 +134,17 @@ class LoginTest(unittest.TestCase):
     def test_password(self):
         self.verify_flow('password')
 
+    def test_account_pkce_cookie_survives_identity_login_and_logout(self):
+        # Account.start stores state and verifier here before redirecting to /auth.
+        name = '__Host-eda-login'
+        sealed = random_id()
+        self.web.cookies.set(name, sealed, domain=urlsplit(ISSUER).hostname, path='/')
+        self.grant('password')
+        self.assertTrue(self.web.cookies.get(name) == sealed)
+        uid = csrf(self.web.get('/session/end'))
+        self.web.post('/session/end', headers=ORIGIN, data=dict(uid=uid))
+        self.assertTrue(self.web.cookies.get(name) == sealed)
+
     def test_google(self):
         self.verify_flow('google')
 
