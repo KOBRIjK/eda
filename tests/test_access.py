@@ -100,6 +100,8 @@ def test_mcp_authorization(access, monkeypatch):
 
     async def exercise(client):
         rpc = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}
+        for path in ('/account', '/account/style.css', '/fatsecret/connect'):
+            assert (await client.get(path)).status_code == 404
         for path in (METADATA, METADATA + '/mcp'):
             response = await client.get(path)
             assert response.json()['resource'] == RESOURCE
