@@ -1,0 +1,82 @@
+import base64
+import hashlib
+import hmac
+import time
+from urllib.parse import urlencode
+
+import httpx
+import jwt
+
+from accounts import random_id
+
+ISSUER = 'https://eda.ibiskander.ru'
+ENDPOINTS = {
+    'google': ('https://accounts.google.com/o/oauth2/v2/auth', 'https://oauth2.googleapis.com/token', 'openid'),
+    'yandex': ('https://oauth.yandex.ru/authorize', 'https://oauth.yandex.ru/token', 'login:info'),
+}
+
+
+def challenge(verifier):
+    return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
+
+
+def providers(env):
+    result = {}
+    for name in ENDPOINTS:
+        client = env.get(name.upper() + '_CLIENT_ID')
+        secret = env.get(name.upper() + '_CLIENT_SECRET')
+        if bool(client) != bool(secret):
+            raise ValueError('Incomplete social credentials')
+        if client:
+            result[name] = (client, secret)
+    return result
+
+
+def callback(name):
+    return ISSUER + '/login/' + name
+
+
+def start(name, client):
+    flow = dict(name=name, state=random_id(), nonce=random_id(), verifier=random_id(),
+                expires=time.monotonic() + 300)
+    authorize, _, scope = ENDPOINTS[name]
+    params = dict(client_id=client, redirect_uri=callback(name), response_type='code',
+                  scope=scope, state=flow['state'], code_challenge_method='S256',
+                  code_challenge=challenge(flow['verifier']))
+    if name == 'google':
+        params['nonce'] = flow['nonce']
+    return flow, authorize + '?' + urlencode(params)
+
+
+async def identify(flow, code, credentials, transport=None):
+    name = flow['name']
+    client, secret = credentials
+    async with httpx.AsyncClient(timeout=8, follow_redirects=False, transport=transport) as http:
+        result = await http.post(ENDPOINTS[name][1], data=dict(
+            client_id=client, client_secret=secret, grant_type='authorization_code', code=code,
+            redirect_uri=callback(name), code_verifier=flow['verifier']))
+        data = result.raise_for_status().json()
+        if name == 'google':
+            token = data['id_token']
+            kid = jwt.get_unverified_header(token)['kid']
+            keys = await http.get('https://www.googleapis.com/oauth2/v3/certs')
+            key = jwt.PyJWKSet.from_dict(keys.raise_for_status().json())[kid].key
+            claims = jwt.decode(token, key, algorithms=['RS256'], audience=client,
+                                issuer=['https://accounts.google.com', 'accounts.google.com'],
+                                options={'require': ['exp', 'iat', 'sub', 'nonce']})
+            if (not hmac.compare_digest(claims['nonce'], flow['nonce'])
+                    or claims.get('azp', client) != client or time.time() - claims['iat'] > 600):
+                raise ValueError('Invalid identity')
+            subject = claims['sub']
+        else:
+            if not data['access_token']:
+                raise ValueError('Missing token')
+            result = await http.get('https://login.yandex.ru/info?format=json',
+                                    headers={'Authorization': 'OAuth ' + data['access_token']})
+            profile = result.raise_for_status().json()
+            if profile['client_id'] != client:
+                raise ValueError('Invalid identity')
+            subject = profile['id']
+        if not isinstance(subject, str) or not subject:
+            raise ValueError('Missing subject')
+        return subject

@@ -1,0 +1,169 @@
+import asyncio
+import os
+import time
+from collections import deque
+from pathlib import Path
+
+import httpx
+import jwt
+from jinja2 import Environment, FileSystemLoader
+from starlette.applications import Starlette
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import HTMLResponse, RedirectResponse
+from starlette.routing import Route
+
+import social
+from accounts import Accounts, binding, load, random_id
+from oauth import FLOW_COOKIE, ISSUER, Issuer, Temporary, error, unique
+
+SESSION = '__Host-eda-login'
+template = Environment(loader=FileSystemLoader(Path(__file__).parent), autoescape=True).get_template('page.html')
+
+
+def page(kind, **kwargs):
+    return HTMLResponse(template.render(kind=kind, **kwargs))
+
+
+class Login:
+    def __init__(self, issuer, env, transport):
+        self.issuer = issuer
+        self.providers = social.providers(env)
+        self.transport = transport
+        self.sessions = Temporary(1800)
+        self.attempts = deque()
+        self.slots = asyncio.Semaphore(2)
+
+    def signed_in(self, flow, user, response):
+        flow['subject'] = user['id']
+        flow['csrf'] = random_id()
+        flow.pop('social', None)
+        sid = self.sessions.put((user['id'], random_id()))
+        response.set_cookie(SESSION, sid, max_age=1800, secure=True, httponly=True, samesite='lax')
+        return response
+
+    async def login(self, request):
+        ticket = request.cookies.get(FLOW_COOKIE)
+        flow = self.issuer.flows.get(ticket)
+        if not flow:
+            return RedirectResponse('/account', 303) if request.method == 'GET' else error()
+        sid = request.cookies.get(SESSION)
+        session = self.sessions.get(sid)
+        if request.method == 'GET':
+            if session:
+                flow['subject'] = session[0]
+                return page('consent', flow=flow, email=self.issuer.accounts.users[session[0]]['email'])
+            return page('login', flow=flow, providers=self.providers)
+
+        form = await request.form()
+        if not unique(form) or form.get('uid') != flow['csrf']:
+            return error()
+        action = form.get('action')
+        if action in ('cancel', 'allow'):
+            if action == 'allow' and (not session or flow.get('subject') != session[0]):
+                return error()
+            self.issuer.flows.get(ticket, consume=True)
+            return self.issuer.finish(flow, action == 'allow')
+        if action == 'switch':
+            self.sessions.get(sid, consume=True)
+            flow.pop('subject', None)
+            flow['csrf'] = random_id()
+            return RedirectResponse('/login', 303)
+        if action in self.providers:
+            flow['social'], url = social.start(action, self.providers[action][0])
+            return RedirectResponse(url, 303)
+        if action != 'password':
+            return error()
+        now = time.monotonic()
+        while self.attempts and self.attempts[0] <= now - 60:
+            self.attempts.popleft()
+        if len(self.attempts) >= 30 or self.slots.locked():
+            return HTMLResponse('Слишком много попыток. Повторите через минуту.', 429)
+        self.attempts.append(now)
+        async with self.slots:
+            user = await run_in_threadpool(self.issuer.accounts.authenticate,
+                                           form.get('email', ''), form.get('password', ''))
+        if not user:
+            response = page('login', flow=flow, providers=self.providers, failed=True)
+            response.status_code = 401
+            return response
+        return self.signed_in(flow, user, RedirectResponse('/login', 303))
+
+    async def callback(self, request):
+        flow = self.issuer.flows.get(request.cookies.get(FLOW_COOKIE))
+        provider = request.path_params['provider']
+        pending = flow and flow.get('social')
+        q = request.query_params
+        if (not pending or not unique(q) or not q.get('code') or 'error' in q
+                or pending['name'] != provider or pending['state'] != q.get('state')
+                or time.monotonic() >= pending['expires']):
+            return error()
+        del flow['social']
+        subject = await social.identify(pending, q['code'], self.providers[provider], self.transport)
+        code = binding(self.issuer.accounts.config, provider, subject)
+        user = self.issuer.accounts.links.get(code)
+        if not user:
+            return page('unbound', code=code)
+        return self.signed_in(flow, user, RedirectResponse('/login', 303))
+
+    async def logout(self, request):
+        sid = request.cookies.get(SESSION)
+        session = self.sessions.get(sid)
+        if not session:
+            return page('done')
+        if request.method == 'GET':
+            return page('logout', csrf=session[1])
+        if (await request.form()).get('uid') != session[1]:
+            return error()
+        self.sessions.get(sid, consume=True)
+        self.issuer.flows.get(request.cookies.get(FLOW_COOKIE), consume=True)
+        response = page('done')
+        for cookie in (SESSION, FLOW_COOKIE):
+            response.delete_cookie(cookie, secure=True, httponly=True)
+        return response
+
+
+def create_app(config, env=None, transport=None):
+    issuer = Issuer(Accounts(config))
+    login = Login(issuer, os.environ if env is None else env, transport)
+    app = Starlette(routes=[
+        Route('/auth', issuer.auth),
+        Route('/login', login.login, methods=['GET', 'POST']),
+        Route('/login/{provider}', login.callback),
+        Route('/session/end', login.logout, methods=['GET', 'POST']),
+        Route('/token', issuer.token, methods=['POST']),
+        Route('/jwks', issuer.jwks),
+        Route('/.well-known/oauth-authorization-server', issuer.discovery),
+        Route('/.well-known/openid-configuration', issuer.discovery),
+    ])
+
+    async def guard(request, call_next):
+        try:
+            if request.url.scheme + '://' + request.headers.get('host', '') != ISSUER:
+                return error()
+            if request.method == 'POST':
+                if request.url.path != '/token' and request.headers.get('origin') != ISSUER:
+                    return error()
+                if request.headers.get('content-type', '').split(';')[0] != 'application/x-www-form-urlencoded':
+                    return error()
+                if len(await request.body()) > 16384:
+                    return error()
+            response = await call_next(request)
+        except (ValueError, KeyError, TypeError, jwt.PyJWTError, httpx.HTTPError):
+            response = page('error')
+            response.status_code = 400
+        response.headers.update({
+            'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+            'X-Content-Type-Options': 'nosniff',
+        })
+        return response
+
+    app.add_middleware(BaseHTTPMiddleware, dispatch=guard)
+    return app
+
+
+if __name__ == '__main__':
+    import uvicorn
+    uvicorn.run(create_app(load('/private/config.json')), host='0.0.0.0', port=8006,
+                proxy_headers=True, forwarded_allow_ips='*', access_log=False)

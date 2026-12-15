@@ -22,6 +22,30 @@ x-app: &app
     retries: 5
 
 services:
+  identity:
+    profiles: [identity]
+    build:
+      context: .
+      dockerfile: docker/identity.Dockerfile
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ports: ['127.0.0.1:8006:8006']
+    volumes:
+      - type: bind
+        source: ${EDA_IDENTITY_DIR:-./identity-private}
+        target: /private
+        read_only: true
+        bind:
+          create_host_path: false
+    environment:
+      GOOGLE_CLIENT_ID: ${EDA_GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${EDA_GOOGLE_CLIENT_SECRET:-}
+      YANDEX_CLIENT_ID: ${EDA_YANDEX_CLIENT_ID:-}
+      YANDEX_CLIENT_SECRET: ${EDA_YANDEX_CLIENT_SECRET:-}
+
   postgres:
     image: postgres:17-bookworm
     restart: unless-stopped
