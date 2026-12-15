@@ -189,7 +189,12 @@ def main():
                 setup(c, os.environ['EDA_ACCESS_PASSWORD'])
                 result = 'ready'
             elif action == 'enable-account':
-                from website.backend.schema import enable_account
+                try:
+                    from website.backend.schema import enable_account
+                except ModuleNotFoundError as error:
+                    if error.name == 'website':
+                        raise SystemExit('Account setup requires eda-web. Include compose.web.yaml.') from None
+                    raise
                 enable_account(c, ROLE)
                 result = 'Account ready'
             elif action == 'enable-fatsecret':

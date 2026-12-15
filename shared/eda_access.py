@@ -15,21 +15,19 @@ from fatsecret_connector.server import INSTRUCTIONS, register_personal_tools
 from eda_invites import ROLE
 from eda_oauth import METADATA, BearerGate, Settings
 from eda_users import as_user
-from website.backend.auth import LinkSettings
-from website.backend.fatsecret import BrowserLink
 
 SCOPE = 'eda:access'
 DATA_SCOPE = 'eda:data'
 
 
 class Access(BearerGate):
-    def __init__(self, app, settings, admit, data_dsn, link):
+    def __init__(self, app, settings, admit, data_dsn, fatsecret):
         super().__init__(app, settings, admit, path='/mcp',
                          required=[SCOPE, DATA_SCOPE] if data_dsn else [SCOPE],
-                         optional=FATSECRET_SCOPE if link else None)
+                         optional=FATSECRET_SCOPE if fatsecret else None)
         self.account = None
         self.data_dsn = data_dsn
-        self.link = BrowserLink(self, link) if link else None
+        self.link = None
 
     async def __call__(self, scope, receive, send):
         if scope['type'] != 'http':
@@ -66,11 +64,9 @@ def register_data_tools(mcp):
             idempotentHint=True, openWorldHint=False))
 
 
-def create_app(settings, resolve=None, *, data_dsn=None, link: LinkSettings | None = None,
-               account: LinkSettings | None = None):
-    if account and not data_dsn:
-        raise ValueError('Web account requires data access')
-    if link and not data_dsn:
+def create_mcp(settings, resolve=None, *, data_dsn=None, fatsecret=False):
+    """Build the OAuth resource independently of the optional browser routes."""
+    if fatsecret and not data_dsn:
         raise ValueError('Personal FatSecret requires data access')
     if data_dsn is not None and (not data_dsn or resolve is not None):
         raise ValueError('Data access requires the restricted database login')
@@ -83,10 +79,10 @@ def create_app(settings, resolve=None, *, data_dsn=None, link: LinkSettings | No
                 return c.execute(query, (issuer, subject, email)).fetchone()[0]
 
     mcp = FastMCP('eda-access', host='0.0.0.0', stateless_http=True, json_response=True,
-                  instructions=INSTRUCTIONS if link else None)
+                  instructions=INSTRUCTIONS if fatsecret else None)
     if data_dsn:
         register_data_tools(mcp)
-    if link:
+    if fatsecret:
         register_personal_tools(mcp, settings.resource.removesuffix('/mcp') + '/fatsecret/connect')
 
     @mcp.tool()
@@ -94,7 +90,16 @@ def create_app(settings, resolve=None, *, data_dsn=None, link: LinkSettings | No
         """Проверить авторизацию и действующее приглашение Eda."""
         return {'authenticated': True, 'access': 'invited'}
 
-    result = Access(mcp.streamable_http_app(), settings, resolve, data_dsn, link)
+    return Access(mcp.streamable_http_app(), settings, resolve, data_dsn, fatsecret)
+
+
+def create_app(settings, resolve=None, *, data_dsn=None, link=None, account=None):
+    if account and not data_dsn:
+        raise ValueError('Web account requires data access')
+    result = create_mcp(settings, resolve, data_dsn=data_dsn, fatsecret=bool(link))
+    if link:
+        from website.backend.fatsecret import BrowserLink
+        result.link = BrowserLink(result, link)
     if account:
         from website.backend.account import Account
         result.account = Account(result, account)
@@ -118,11 +123,16 @@ if __name__ == '__main__':
             raise ValueError
         link = None
         if fs_enabled == '1' or account_enabled == '1':
+            from website.backend.auth import LinkSettings
             link = LinkSettings(os.environ['EDA_LINK_CLIENT_ID'], os.environ['EDA_LINK_AUTHORIZE_URL'],
                                 os.environ['EDA_LINK_TOKEN_URL'])
         app = create_app(config, data_dsn=access_database() if enabled == '1' else None,
                          link=link if fs_enabled == '1' else None,
                          account=link if account_enabled == '1' else None)
+    except ModuleNotFoundError as error:
+        if error.name == 'website':
+            raise SystemExit('Browser features require eda-web. Include compose.web.yaml.') from None
+        raise SystemExit('Missing Eda access dependency.') from None
     except Exception:
         raise SystemExit('Invalid or missing Eda access configuration.') from None
     uvicorn.run(app, host='0.0.0.0', port=8004, access_log=False, proxy_headers=False)
