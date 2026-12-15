@@ -37,6 +37,7 @@ jobs:
           targets: |
             pantry
             tests
+            identity
           load: true
           # The tests stage includes the entire runtime stage.
           set: |

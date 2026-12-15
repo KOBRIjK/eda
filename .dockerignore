@@ -16,4 +16,6 @@
 **/*cookie*
 !yandex-lavka-mcp/scripts/import_cookies.py
 backups
+**/node_modules
+**/identity-private
 .env

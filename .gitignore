@@ -1,5 +1,7 @@
 .env
 backups/
+**/node_modules/
+**/identity-private/
 **/.venv/
 **/__pycache__/
 **/.idea/
