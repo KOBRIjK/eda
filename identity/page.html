@@ -12,6 +12,8 @@ input,button{padding:13px;border:1px solid #acbdb4;border-radius:10px;font:inher
 button{background:white;color:inherit;cursor:pointer;font-weight:600}
 button[value=password],button[value=allow]{background:#126149;color:white}
 p{line-height:1.55}
+ul{padding-left:1.25em;line-height:1.5;margin-bottom:24px}
+li+li{margin-top:8px}
 small{font-weight:bold;letter-spacing:3px}
 [role=alert]{color:#a13828}
 
@@ -38,10 +40,24 @@ small{font-weight:bold;letter-spacing:3px}
 {% endif %}
 {% elif kind == 'consent' %}
 <h1>Разрешить доступ?</h1>
-<p>{{ email }}</p>
-<p>Приложение <b>{{ flow.client }}</b></p>
-<p>{{ flow.params.resource }}</p>
-<p>{{ flow.params.scopes | join(' ') }}</p>
+<p>Вы вошли как <b>{{ email }}</b>.</p>
+<p>{% if flow.client == 'eda-account' %}Личный кабинет Eda{% else %}Приложение <b>{{ flow.client }}</b>{% endif %} сможет</p>
+<ul>
+  {% for scope in flow.params.scopes %}
+  {% if scope == 'eda:access' %}
+  <li>Входить в Eda от вашего имени</li>
+  {% elif scope == 'eda:data' %}
+  <li>Просматривать и изменять ваши запасы продуктов и сохранённые блюда</li>
+  {% elif scope == 'eda:fatsecret' %}
+  <li>Просматривать и изменять данные в вашем аккаунте FatSecret</li>
+  {% elif scope == 'eda:lavka' %}
+  <li>Просматривать каталог Яндекс Лавки и менять корзину</li>
+  <li>Оформлять заказы после вашего подтверждения оплаты</li>
+  {% else %}
+  <li>{{ scope }}</li>
+  {% endif %}
+  {% endfor %}
+</ul>
 <form method="post" action="/login">
   <input type="hidden" name="uid" value="{{ flow.csrf }}">
   <button name="action" value="allow">Разрешить</button>

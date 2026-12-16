@@ -102,6 +102,21 @@ class LoginTest(unittest.TestCase):
         self.assertEqual(response.status_code, 303)
         page = self.web.get('/login')
         self.assertIn('Разрешить доступ', page.text)
+        self.assertIn(EMAIL, page.text)
+        self.assertNotIn(self.params['resource'], page.text)
+        if self.params['client_id'] == BROWSER:
+            self.assertIn('Личный кабинет Eda', page.text)
+            self.assertNotIn(BROWSER, page.text)
+        else:
+            self.assertIn(CLIENT, page.text)
+        for scope, description in {
+            'eda:access': 'Входить в Eda',
+            'eda:data': 'изменять ваши запасы продуктов и сохранённые блюда',
+            'eda:fatsecret': 'изменять данные в вашем аккаунте FatSecret',
+            'eda:lavka': 'Оформлять заказы после вашего подтверждения оплаты',
+        }.items():
+            self.assertNotIn(scope, page.text)
+            self.assertEqual(description in page.text, scope in self.params['scope'].split())
         uid = csrf(page)
         result = query(self.post(uid, 'allow'))
         self.assertEqual(self.post(uid, 'allow').status_code, 400)
