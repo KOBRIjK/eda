@@ -39,7 +39,7 @@ def personal(access, monkeypatch):
         enable_data(c, d.oauth_role)
         enable_fatsecret(c, d.oauth_role)
         enable_fatsecret(c, d.oauth_role)
-    d.app = create_mcp(CONFIG, data_dsn=d.login, fatsecret=True)
+    d.app = create_mcp(CONFIG, data_dsn=d.login, connect_path='/test/connect')
     d.sign = offline_signer(d.app, monkeypatch)
     d.friend = d.sign(scope=SCOPES)
     d.local = d.sign(scope=SCOPES, email=OWNER, sub='owner')
@@ -117,7 +117,7 @@ def test_personal_mcp(personal):
             await call(client, old, 'get_diary', fail=True, date='2026-12-01')
             await call(client, d.friend, 'get_diary', fail=True, date='2026-12-01')
             send.assert_not_called()
-        assert (await call(client, d.friend, 'fatsecret_status'))['connect_url'] == ORIGIN + '/fatsecret/connect'
+        assert (await call(client, d.friend, 'fatsecret_status'))['connect_url'] == ORIGIN + '/test/connect'
         assert (await call(client, d.local, 'fatsecret_status'))['connected']
         with psycopg.connect(d.admin) as c:
             uid = c.execute('SELECT id FROM users WHERE email=%s', (MAIL,)).fetchone()[0]

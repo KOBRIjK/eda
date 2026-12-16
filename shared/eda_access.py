@@ -1,7 +1,6 @@
 """Opt-in OAuth 2.1 resource server. Never forward requests to the local owner MCPs."""
 import os
 
-import anyio
 import psycopg
 import uvicorn
 from mcp.server.fastmcp import FastMCP
@@ -25,18 +24,13 @@ class Access(BearerGate):
         super().__init__(app, settings, admit, path='/mcp',
                          required=[SCOPE, DATA_SCOPE] if data_dsn else [SCOPE],
                          optional=FATSECRET_SCOPE if fatsecret else None)
-        self.account = None
         self.data_dsn = data_dsn
-        self.link = None
+        self.website = None
 
     async def __call__(self, scope, receive, send):
-        if scope['type'] != 'http':
-            return await self.app(scope, receive, send)
-        if self.account and (scope['path'] == '/account' or scope['path'].startswith('/account/')):
-            response = await self.account.handle(Request(scope, receive))
-            return await response(scope, receive, send)
-        if self.link and scope['path'].startswith('/fatsecret/'):
-            response = await anyio.to_thread.run_sync(self.link.handle, Request(scope))
+        if (self.website is not None and scope['type'] == 'http'
+                and scope['path'] not in (self.path, METADATA, self.metadata)):
+            response = await self.website.handle(Request(scope, receive))
             return await response(scope, receive, send)
         return await super().__call__(scope, receive, send)
 
@@ -64,8 +58,9 @@ def register_data_tools(mcp):
             idempotentHint=True, openWorldHint=False))
 
 
-def create_mcp(settings, resolve=None, *, data_dsn=None, fatsecret=False):
+def create_mcp(settings, resolve=None, *, data_dsn=None, connect_path=None):
     """Build the OAuth resource independently of the optional browser routes."""
+    fatsecret = connect_path is not None
     if fatsecret and not data_dsn:
         raise ValueError('Personal FatSecret requires data access')
     if data_dsn is not None and (not data_dsn or resolve is not None):
@@ -83,7 +78,7 @@ def create_mcp(settings, resolve=None, *, data_dsn=None, fatsecret=False):
     if data_dsn:
         register_data_tools(mcp)
     if fatsecret:
-        register_personal_tools(mcp, settings.resource.removesuffix('/mcp') + '/fatsecret/connect')
+        register_personal_tools(mcp, settings.resource.removesuffix('/mcp') + connect_path)
 
     @mcp.tool()
     def account_status() -> dict:
@@ -96,13 +91,13 @@ def create_mcp(settings, resolve=None, *, data_dsn=None, fatsecret=False):
 def create_app(settings, resolve=None, *, data_dsn=None, link=None, account=None):
     if account and not data_dsn:
         raise ValueError('Web account requires data access')
-    result = create_mcp(settings, resolve, data_dsn=data_dsn, fatsecret=bool(link))
-    if link:
-        from website.backend.fatsecret import BrowserLink
-        result.link = BrowserLink(result, link)
-    if account:
-        from website.backend.account import Account
-        result.account = Account(result, account)
+    if not (link or account):
+        return create_mcp(settings, resolve, data_dsn=data_dsn)
+
+    from website.backend.router import Website
+    result = create_mcp(settings, resolve, data_dsn=data_dsn,
+                        connect_path=Website.connect_path if link else None)
+    result.website = Website(result, account=account, link=link)
     return result
 
 
