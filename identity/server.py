@@ -153,7 +153,9 @@ def create_app(config, env=None, transport=None):
             response = page('error')
             response.status_code = 400
         response.headers.update({
-            'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+            'Cache-Control': 'no-store',
+            # no-referrer makes browsers send Origin: null on form POSTs.
+            'Referrer-Policy': 'same-origin' if request.url.path in ('/login', '/session/end') else 'no-referrer',
             'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
             'X-Content-Type-Options': 'nosniff',
         })
