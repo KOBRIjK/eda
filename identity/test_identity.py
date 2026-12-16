@@ -76,6 +76,7 @@ class LoginTest(unittest.TestCase):
         result = self.web.get('/auth', params=self.params)
         self.assertEqual(result.status_code, 302)
         page = self.web.get(result.headers['location'])
+        self.assertEqual(page.headers['referrer-policy'], 'same-origin')
         self.assertIn('Яндекс ID', page.text)
         self.assertIn('Google', page.text)
         return csrf(page)
@@ -131,6 +132,13 @@ class LoginTest(unittest.TestCase):
             with self.assertRaises(jwt.InvalidAudienceError):
                 gate.verify(token)
 
+    def test_login_requires_same_origin(self):
+        uid = self.begin()
+        for origin in ('null', 'https://other.example'):
+            response = self.web.post('/login', headers={'Origin': origin}, data=dict(uid=uid, action='google'))
+            self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.post(uid, 'google').status_code, 303)
+
     def test_password(self):
         self.verify_flow('password')
 
@@ -141,7 +149,9 @@ class LoginTest(unittest.TestCase):
         self.web.cookies.set(name, sealed, domain=urlsplit(ISSUER).hostname, path='/')
         self.grant('password')
         self.assertTrue(self.web.cookies.get(name) == sealed)
-        uid = csrf(self.web.get('/session/end'))
+        page = self.web.get('/session/end')
+        self.assertEqual(page.headers['referrer-policy'], 'same-origin')
+        uid = csrf(page)
         self.web.post('/session/end', headers=ORIGIN, data=dict(uid=uid))
         self.assertTrue(self.web.cookies.get(name) == sealed)
 
