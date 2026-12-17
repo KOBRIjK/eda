@@ -1,5 +1,11 @@
 name: eda
 
+# These credentials are for explicit maintenance and isolated tests only.
+x-admin: &admin
+  EDA_LOCAL_OWNER_MODE: '1'
+  EDA_MCP_ADMIN: '1'
+  EDA_DATABASE_URL: postgresql://eda:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/eda
+
 x-app: &app
   image: eda-mcp:local
   build:
@@ -10,7 +16,7 @@ x-app: &app
   restart: unless-stopped
   environment: &database
     EDA_LOCAL_OWNER_MODE: '1'
-    EDA_DATABASE_URL: postgresql://eda:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/eda
+    EDA_DATABASE_URL: 'host=postgres dbname=eda'
   depends_on:
     postgres:
       condition: service_healthy
@@ -74,6 +80,9 @@ services:
     <<: *app
     environment:
       <<: *database
+      EDA_MCP_SERVICE: pantry
+      PGUSER: eda_mcp_pantry
+      PGPASSWORD: ${EDA_PANTRY_PASSWORD:-}
       MCP_HOST: 0.0.0.0
       MCP_PORT: '8002'
       MCP_TRANSPORT: streamable-http
@@ -89,6 +98,9 @@ services:
         condition: service_healthy
     environment:
       <<: *database
+      EDA_MCP_SERVICE: meals
+      PGUSER: eda_mcp_meals
+      PGPASSWORD: ${EDA_MEALS_PASSWORD:-}
       MCP_HOST: 0.0.0.0
       MCP_PORT: '8003'
     ports: ['127.0.0.1:8003:8003']
@@ -101,6 +113,9 @@ services:
     command: [python, -m, fatsecret_connector, --http, --port, '8001']
     environment:
       <<: *database
+      EDA_MCP_SERVICE: fatsecret
+      PGUSER: eda_mcp_fatsecret
+      PGPASSWORD: ${EDA_FATSECRET_PASSWORD:-}
       FATSECRET_MCP_HOST: 0.0.0.0
       MCP_PORT: '8001'
     ports: ['127.0.0.1:8001:8001']
@@ -113,6 +128,9 @@ services:
     command: [python, -m, eda_lavka]
     environment:
       <<: *database
+      EDA_MCP_SERVICE: lavka
+      PGUSER: eda_mcp_lavka
+      PGPASSWORD: ${EDA_LAVKA_PASSWORD:-}
       YANDEX_LAVKA_MCP_TRANSPORT: streamable-http
       YANDEX_LAVKA_MCP_HOST: 0.0.0.0
       YANDEX_LAVKA_MCP_PORT: '8000'
@@ -135,7 +153,11 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      <<: *database
+      <<: *admin
+      EDA_PANTRY_PASSWORD: ${EDA_PANTRY_PASSWORD:-}
+      EDA_MEALS_PASSWORD: ${EDA_MEALS_PASSWORD:-}
+      EDA_FATSECRET_PASSWORD: ${EDA_FATSECRET_PASSWORD:-}
+      EDA_LAVKA_PASSWORD: ${EDA_LAVKA_PASSWORD:-}
       EDA_OAUTH_ISSUER: ${EDA_OAUTH_ISSUER:-}
       EDA_IDENTITY_PASSWORD: ${EDA_IDENTITY_PASSWORD:-}
       EDA_ACCESS_PASSWORD: ${EDA_ACCESS_PASSWORD:-}
@@ -171,7 +193,7 @@ services:
       target: tests
     profiles: [tools]
     environment:
-      <<: *database
+      <<: *admin
       EDA_LAVKA_MODE: ${EDA_LAVKA_MODE-local}
     depends_on:
       meals:

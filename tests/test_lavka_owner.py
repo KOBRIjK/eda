@@ -11,6 +11,7 @@ from eda_lavka import PATH, PORT, SCOPE, main, owner_app
 from eda_oauth import METADATA
 from eda_state import save_state
 from test_access import CONFIG, ISSUER, MAIL, RESOURCE, access, database, offline_signer
+from test_mcp_roles import provision_logins
 
 OWNER = 'owner@example.invalid'
 LAVKA = RESOURCE.removesuffix('/mcp') + PATH
@@ -52,6 +53,10 @@ def test_only_bound_owner_can_access_lavka(access, monkeypatch):
     with psycopg.connect(d.login) as c:
         guest = c.execute('SELECT eda_admit_data(%s,%s,%s)', (ISSUER, 'friend', MAIL)).fetchone()[0]
         assert guest and guest != d.owner
+    logins = provision_logins(d)
+    monkeypatch.setenv('EDA_DATABASE_URL', logins['lavka'])
+    monkeypatch.setenv('EDA_MCP_SERVICE', 'lavka')
+    monkeypatch.delenv('EDA_MCP_ADMIN', raising=False)
     save_state('lavka_config', {'context': {'test': 'private-fixture-only'}})
     app = owner_app()
     sign = offline_signer(app, monkeypatch)

@@ -125,7 +125,8 @@ if __name__ == '__main__':
     run('/tests/pantry/test_server.py')
     run('-m', 'pytest', '-q', '/tests/meals/test_server.py', '-p', 'no:cacheprovider')
     run('-m', 'pytest', '-q', '/tests/test_users.py', '/tests/test_access.py',
-        '/tests/test_personal.py', '/tests/test_lavka_owner.py', '-p', 'no:cacheprovider', '--tb=short')
+        '/tests/test_personal.py', '/tests/test_lavka_owner.py', '/tests/test_mcp_roles.py',
+        '-p', 'no:cacheprovider', '--tb=short')
     test_migration()
     schema = 'startup_test_' + uuid4().hex
     dsn = os.environ['EDA_DATABASE_URL']

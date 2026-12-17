@@ -220,6 +220,11 @@ def manage(c, action, email, issuer):
 def main():
     try:
         action, = sys.argv[1:]
+        if action == 'setup-mcp':
+            from eda_mcp_roles import provision
+            provision()
+            print('MCP database roles ready.')
+            return
         issuer = https_url(os.environ['EDA_OAUTH_ISSUER'])
         with psycopg.connect(os.environ['EDA_DATABASE_URL']) as c:
             c.execute('SET LOCAL search_path TO public')

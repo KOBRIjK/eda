@@ -90,7 +90,26 @@ def storage_connection(database_url, schema, *, lock_key=None, snapshot=False):
 
 def bind_service(c) -> bool:
     """The local stack explicitly opts in. Never substitute a different authenticated user."""
+    service = os.getenv('EDA_MCP_SERVICE')
+    if service:
+        from eda_mcp_roles import check_login
+        require_local_service()
+        if os.getenv('EDA_LOCAL_OWNER_MODE') != '1':
+            raise PermissionError('Missing local service context')
+        check_login(c, service)
+        if not has_users(c):
+            return False
+        with c.cursor(row_factory=tuple_row) as cur:
+            owner = cur.execute('SELECT eda_mcp_owner()').fetchone()[0]
+        if owner is None:
+            raise PermissionError('Local owner unavailable')
+        with as_user(owner):
+            return bind_user(c)
     if os.environ.get('EDA_LOCAL_OWNER_MODE') == '1' and _user.get() is None and has_users(c):
+        # The offline importer and migration tests can bind the original NOLOGIN
+        # role. No running MCP receives either this flag or an admin password.
+        if os.getenv('EDA_MCP_ADMIN') != '1':
+            raise PermissionError('Missing restricted MCP login')
         owner = local_owner(c, allow_invited=True)
         c.execute(sql.SQL('SET LOCAL ROLE {}').format(sql.Identifier(local_role(owner))))
         with as_user(owner):
@@ -208,3 +227,6 @@ def install_user_schema(cur, runtime_role: str, *, owner: UUID | None = None):
         GRANT SELECT, INSERT, UPDATE ON {tables} TO {role};
         GRANT DELETE ON meal_ingredients TO {role}
     """).format(schema, role=role, tables=tables))
+    # Replace the pre-profile state policy atomically with the owner restriction.
+    from eda_mcp_roles import upgrade_profiles
+    upgrade_profiles(cur)

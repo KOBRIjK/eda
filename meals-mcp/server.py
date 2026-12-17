@@ -106,20 +106,27 @@ def connect(write=False, snapshot=False):
 
 def initialize():
     with _connection(True) as c:
-        if has_users(c):
-            return
-        c.execute('''CREATE TABLE IF NOT EXISTS meals (
-            id TEXT PRIMARY KEY, name TEXT NOT NULL, grams NUMERIC CHECK (grams > 0),
-            date DATE, meal TEXT NOT NULL, note TEXT NOT NULL,
-            revision INTEGER NOT NULL DEFAULT 1, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())''')
-        c.execute('''CREATE TABLE IF NOT EXISTS meal_ingredients (
-            meal_id TEXT NOT NULL REFERENCES meals(id), position INTEGER NOT NULL,
-            name TEXT NOT NULL, grams NUMERIC CHECK (grams > 0), note TEXT NOT NULL,
-            PRIMARY KEY(meal_id, position))''')
-        c.execute('''CREATE TABLE IF NOT EXISTS meal_operations (
-            key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, result JSONB NOT NULL,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT now())''')
-        ensure_meal_details(c)
+        if os.getenv('EDA_MCP_SERVICE'):
+            bind_service(c)
+            c.execute('SELECT 1 FROM meals LIMIT 0')
+        elif not has_users(c):
+            prepare_schema(c)
+
+
+def prepare_schema(c):
+    """DDL for explicit administration and isolated fixtures only."""
+    c.execute('''CREATE TABLE IF NOT EXISTS meals (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, grams NUMERIC CHECK (grams > 0),
+        date DATE, meal TEXT NOT NULL, note TEXT NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 1, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())''')
+    c.execute('''CREATE TABLE IF NOT EXISTS meal_ingredients (
+        meal_id TEXT NOT NULL REFERENCES meals(id), position INTEGER NOT NULL,
+        name TEXT NOT NULL, grams NUMERIC CHECK (grams > 0), note TEXT NOT NULL,
+        PRIMARY KEY(meal_id, position))''')
+    c.execute('''CREATE TABLE IF NOT EXISTS meal_operations (
+        key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, result JSONB NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now())''')
+    ensure_meal_details(c)
 
 
 def ensure_meal_details(c):
