@@ -82,7 +82,7 @@ def test_lavka_is_local_only(personal):
 
     async def check(client):
         local_tools = {tool.name for tool in await lavka.list_tools()}
-        assert {'lavka_status', 'checkout_preview', 'confirm_order'} <= local_tools
+        assert {'lavka_status', 'view_cart', 'add_to_cart'} <= local_tools
         for headers in (d.friend, d.local, d.sign(scope=SCOPES + ' eda:lavka')):
             result = await client.post('/mcp', headers=headers, json={
                 'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})

@@ -1,7 +1,7 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.Dudude-bit/yandex-lavka-mcp",
-  "description": "Unofficial MCP server for ordering Yandex Lavka groceries: search, cart, checkout.",
+  "description": "Unofficial MCP server for Yandex Lavka catalog, cart and read-only orders.",
   "repository": {
     "url": "https://github.com/Dudude-bit/yandex-lavka-mcp",
     "source": "github"

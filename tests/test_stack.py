@@ -96,7 +96,7 @@ def test_migration():
 
 
 async def smoke():
-    for host, port, required, read_tool in [('meals', 8003, 'save_meals', 'meals_status'), ('pantry', 8002, 'receive_stock', 'pantry_status'), ('fatsecret', 8001, 'get_diary', None), ('lavka', 8000, 'checkout_preview', 'lavka_status')]:
+    for host, port, required, read_tool in [('meals', 8003, 'save_meals', 'meals_status'), ('pantry', 8002, 'receive_stock', 'pantry_status'), ('fatsecret', 8001, 'get_diary', None), ('lavka', 8000, 'add_to_cart', 'lavka_status')]:
         if host == 'lavka' and os.environ.get('EDA_LAVKA_MODE') == 'owner':
             async with httpx.AsyncClient() as client:
                 check = await client.post('http://lavka:8005/lavka/mcp',
@@ -109,6 +109,9 @@ async def smoke():
                 await session.initialize()
                 names = {t.name for t in (await session.list_tools()).tools}
                 assert required in names, (host, names)
+                if host == 'lavka':
+                    assert {'active_orders', 'order_history', 'get_order'} <= names
+                    assert not names.intersection({'checkout_preview', 'confirm_order', 'set_payment_method', 'cancel_order'})
                 if host == 'fatsecret':
                     assert {'get_weights', 'update_weight'} <= names, (host, names)
                 if read_tool:

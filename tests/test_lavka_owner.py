@@ -85,7 +85,9 @@ def test_only_bound_owner_can_access_lavka(access, monkeypatch):
         assert (await client.post(PATH + '?q=1', headers=headers, json=LIST)).status_code == 401
         listing = await client.post(PATH, headers=headers, json=LIST)
         assert listing.status_code == 200 and 'lavka_status' in listing.text
-        assert 'checkout_preview' in listing.text and 'confirm_order' in listing.text
+        assert 'view_cart' in listing.text and 'add_to_cart' in listing.text
+        assert all(name in listing.text for name in ('active_orders', 'order_history', 'get_order'))
+        assert 'checkout_preview' not in listing.text and 'confirm_order' not in listing.text
         assert 'list_stock' not in listing.text and 'fatsecret_status' not in listing.text
         status = await client.post(PATH, headers=headers, json=STATUS)
         assert status.status_code == 200 and 'location_set' in status.text
