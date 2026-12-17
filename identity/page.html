@@ -12,6 +12,8 @@ input,button{padding:13px;border:1px solid #acbdb4;border-radius:10px;font:inher
 button{background:white;color:inherit;cursor:pointer;font-weight:600}
 button[value=password],button[value=allow]{background:#126149;color:white}
 p{line-height:1.55}
+.request{margin:24px 0 0;text-align:center}
+.request a{color:#126149;font-weight:600;text-underline-offset:3px}
 ul{padding-left:1.25em;line-height:1.5;margin-bottom:24px}
 li+li{margin-top:8px}
 small{font-weight:bold;letter-spacing:3px}
@@ -38,6 +40,7 @@ small{font-weight:bold;letter-spacing:3px}
   {% endfor %}
 </form>
 {% endif %}
+<p class="request">Нет аккаунта? <a href="/account/request">Запросить доступ</a></p>
 {% elif kind == 'consent' %}
 <h1>Разрешить доступ?</h1>
 <p>Вы вошли как <b>{{ email }}</b>.</p>
