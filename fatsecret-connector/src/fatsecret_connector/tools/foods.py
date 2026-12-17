@@ -1,8 +1,6 @@
 """Food search and serving tools."""
-from mcp.server.fastmcp import FastMCP
-
 from ..client import FatSecretClient
-from . import READ
+from . import READ, ToolRegistry
 
 
 class FoodTools:
@@ -22,7 +20,7 @@ class FoodTools:
         return self.client.api('food/v6', {'food_id': food_id})
 
 
-def register_tools(server: FastMCP, client: FatSecretClient):
+def register_tools(server: ToolRegistry, client: FatSecretClient):
     tools = FoodTools(client)
     server.add_tool(tools.search_foods, annotations=READ)
     server.add_tool(tools.get_food, annotations=READ)

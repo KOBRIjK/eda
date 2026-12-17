@@ -2,10 +2,8 @@
 import math
 from typing import Literal
 
-from mcp.server.fastmcp import FastMCP
-
 from ..client import FatSecretClient, days
-from . import DELETE, READ, WRITE
+from . import DELETE, READ, WRITE, ToolRegistry
 from .foods import FoodTools
 
 
@@ -67,7 +65,7 @@ class DiaryTools:
                                method='DELETE')
 
 
-def register_tools(server: FastMCP, client: FatSecretClient):
+def register_tools(server: ToolRegistry, client: FatSecretClient):
     tools = DiaryTools(client)
     server.add_tool(tools.get_diary, annotations=READ)
     server.add_tool(tools.add_food, annotations=WRITE)

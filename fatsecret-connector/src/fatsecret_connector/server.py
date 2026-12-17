@@ -24,15 +24,19 @@ def create_server(client: FatSecretClient | None = None, *,
 
 def register_personal_tools(server: FastMCP, connect_url: str):
     """Reuse the local validators and annotations with a request-scoped client."""
+    from eda_workers import WorkerTools
+
     from .personal import PersonalClient
     from .tools import READ
 
     client = PersonalClient()
-    foods.register_tools(server, client)
-    diary.register_tools(server, client)
-    weight.register_tools(server, client, client.defaults)
+    group = WorkerTools(server)
+    foods.register_tools(group, client)
+    diary.register_tools(group, client)
+    weight.register_tools(group, client, client.defaults)
 
-    @server.tool(annotations=READ)
     def fatsecret_status() -> dict:
         """Проверить привязку FatSecret. Для входа откройте connect_url в браузере. Не передавайте коды в чат."""
         return client.status(connect_url)
+
+    group.add_tool(fatsecret_status, annotations=READ)
