@@ -126,6 +126,25 @@ def test_isolated_stock_history_and_snapshot(db):
         assert p.list_stock()['items'] == [a]
 
 
+def test_ingredient_labels_respect_profile_and_ambiguous_lots(db):
+    m, p = db.m, db.p
+    label = dict(basis_quantity='100', source='label', calories_kcal='150',
+                 protein_g='6', fat_g='2', carbs_g='27')
+    meal = m.Meal(name='M', ingredients=[dict(name='grain', grams='50')])
+    with as_user(db.a):
+        lot = p.StockInput(name='grain', unit='g', quantity='100', nutrition=label)
+        before = p.receive_stock([lot], 'one', 'test')['items']
+        row = m.save_meals([meal], 'one')['items'][0]
+        assert row['nutrition']['calories_kcal'] == '75.0'
+        assert p.list_stock()['items'] == before
+    with as_user(db.b):
+        assert m.save_meals([meal], 'one')['items'][0]['nutrition'] is None
+    with as_user(db.a):
+        other = p.StockInput(name='grain', unit='g', nutrition=dict(label, calories_kcal='140'))
+        p.receive_stock([other], 'two', 'test')
+        assert m.save_meals([meal], 'two')['items'][0]['nutrition'] is None
+
+
 def test_meals_and_ingredients(db):
     m = db.m
     with as_user(db.a):
