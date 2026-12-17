@@ -29,12 +29,16 @@ class Settings:
 class BearerGate:
     exclusive_audience = False
 
-    def __init__(self, app, settings, admit, *, path, required, optional=None):
+    def __init__(self, app, settings, admit, *, path, required, optional=None, port=None):
         self.app = app
         self.settings = settings
         self.admit = admit
         self.path = path
         self.origin = settings.resource.removesuffix('/mcp')
+        # A reverse proxy may preserve the public Host or send its loopback upstream.
+        self.hosts = {urlsplit(self.origin).netloc.lower()}
+        if port is not None:
+            self.hosts.add(f'127.0.0.1:{port}')
         self.resource = self.origin + path
         self.required = set(required)
         self.optional = optional
@@ -71,7 +75,10 @@ class BearerGate:
         return identity, allowed
 
     async def authorize(self, request):
-        if request.headers.get('origin') not in (None, self.origin):
+        hosts = request.headers.getlist('host')
+        if len(hosts) != 1 or hosts[0].lower() not in self.hosts:
+            return JSONResponse({'error': 'invalid_host'}, 421)
+        if request.headers.getlist('origin') not in ([], [self.origin]):
             return JSONResponse({'error': 'forbidden'}, 403)
         if request.method == 'GET' and (request.url.path == self.metadata or
                 (self.path == '/mcp' and request.url.path == METADATA)):

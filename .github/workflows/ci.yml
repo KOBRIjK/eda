@@ -34,7 +34,18 @@ jobs:
             password="$(openssl rand -hex 24)"
             echo "::add-mask::$password"
             echo "EDA_${service}_PASSWORD=$password" >> "$GITHUB_ENV"
+            bearer=$(openssl rand -hex 32)
+            echo "::add-mask::$bearer"
+            echo "EDA_${service}_MCP_TOKEN=$bearer" >> "$GITHUB_ENV"
           done
+
+      - name: Plant harmless build-context markers
+        run: |
+          mkdir -p yandex-lavka-mcp/captures
+          touch yandex-lavka-mcp/captures/eda_exclude_probe.har \
+                yandex-lavka-mcp/src/yandex_lavka_mcp/eda_exclude_probe.py \
+                fatsecret-connector/src/fatsecret_connector/eda_exclude_probe.log \
+                fatsecret-connector/tests/eda_exclude_probe.py
 
       - uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0
 
@@ -63,3 +74,10 @@ jobs:
 
       - name: Run stack tests
         run: docker compose run --rm tests
+
+      - name: Verify runtime networks and HTTP inside each service
+        run: |
+          python3 tests/check_mcp_compose.py --running
+          for service in pantry meals fatsecret lavka; do
+            docker compose exec -T "$service" python - < tests/check_mcp_http.py
+          done

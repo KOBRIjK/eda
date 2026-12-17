@@ -1,5 +1,4 @@
-"""Run isolated database tests, connector suites, and read-only MCP smoke checks."""
-import asyncio
+"""Run isolated database, connector and transport tests on the maintenance network."""
 import json
 import os
 import sqlite3
@@ -9,12 +8,9 @@ import tempfile
 from pathlib import Path
 from uuid import uuid4
 
-import httpx
 import psycopg
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
-from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
 
 
 def run(*args, env=None, cwd=None):
@@ -95,37 +91,13 @@ def test_migration():
     print('Migration and connector state persistence: OK', flush=True)
 
 
-async def smoke():
-    for host, port, required, read_tool in [('meals', 8003, 'save_meals', 'meals_status'), ('pantry', 8002, 'receive_stock', 'pantry_status'), ('fatsecret', 8001, 'get_diary', None), ('lavka', 8000, 'add_to_cart', 'lavka_status')]:
-        if host == 'lavka' and os.environ.get('EDA_LAVKA_MODE') == 'owner':
-            async with httpx.AsyncClient() as client:
-                check = await client.post('http://lavka:8005/lavka/mcp',
-                                          json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
-                assert check.status_code == 401 and 'www-authenticate' in check.headers
-            print('MCP HTTP lavka: owner login required', flush=True)
-            continue
-        async with streamable_http_client(f'http://{host}:{port}/mcp') as (read, write, _):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                names = {t.name for t in (await session.list_tools()).tools}
-                assert required in names, (host, names)
-                if host == 'lavka':
-                    assert {'active_orders', 'order_history', 'get_order'} <= names
-                    assert not names.intersection({'checkout_preview', 'confirm_order', 'set_payment_method', 'cancel_order'})
-                if host == 'fatsecret':
-                    assert {'get_weights', 'update_weight'} <= names, (host, names)
-                if read_tool:
-                    result = await session.call_tool(read_tool, {})
-                    assert not result.isError, host
-                print(f'MCP HTTP {host}: OK, {len(names)} tools', flush=True)
-
-
 if __name__ == '__main__':
     os.environ['PYTHONPATH'] = '/app:/app/pantry'
     run('/tests/pantry/test_server.py')
     run('-m', 'pytest', '-q', '/tests/meals/test_server.py', '-p', 'no:cacheprovider')
     run('-m', 'pytest', '-q', '/tests/test_users.py', '/tests/test_access.py',
         '/tests/test_personal.py', '/tests/test_lavka_owner.py', '/tests/test_mcp_roles.py',
+        '/tests/test_local_mcp.py',
         '-p', 'no:cacheprovider', '--tb=short')
     test_migration()
     schema = 'startup_test_' + uuid4().hex
@@ -149,5 +121,4 @@ if __name__ == '__main__':
     local_env.pop('FATSECRET_MCP_HOST', None)
     run('-m', 'unittest', 'discover', '-s', 'tests', env=local_env, cwd='/tests/fatsecret')
     run('-m', 'pytest', '-q', 'tests', '--asyncio-mode=auto', '-p', 'no:cacheprovider', env=local_env, cwd='/tests/lavka')
-    asyncio.run(smoke())
     print('All checks passed.', flush=True)

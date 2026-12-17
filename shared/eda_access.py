@@ -21,7 +21,7 @@ DATA_SCOPE = 'eda:data'
 
 class Access(BearerGate):
     def __init__(self, app, settings, admit, data_dsn, fatsecret):
-        super().__init__(app, settings, admit, path='/mcp',
+        super().__init__(app, settings, admit, path='/mcp', port=8004,
                          required=[SCOPE, DATA_SCOPE] if data_dsn else [SCOPE],
                          optional=FATSECRET_SCOPE if fatsecret else None)
         self.data_dsn = data_dsn
