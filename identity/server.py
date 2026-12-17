@@ -1,3 +1,4 @@
+import hmac
 import asyncio
 import os
 from ipaddress import ip_address
@@ -17,9 +18,11 @@ from starlette.routing import Route
 
 import social
 from accounts import Accounts, binding, load, random_id
-from oauth import FLOW_COOKIE, ISSUER, Issuer, Temporary, error, unique
+from oauth import BROWSER, MAIN, FLOW_COOKIE, ISSUER, Issuer, Temporary, error, unique
 
 SESSION = '__Host-eda-identity'
+CONSENT = '__Host-eda-account-consent'
+CONSENT_TTL = 180 * 86400
 web_dir = Path(os.environ.get('EDA_WEB_DIR') or Path(__file__).resolve().parents[2] / 'eda-web')
 template_dir = web_dir / 'website/frontend/templates/identity'
 templates = Environment(loader=FileSystemLoader(template_dir), autoescape=True, auto_reload=False)
@@ -31,6 +34,13 @@ pages = {kind: templates.get_template(f'{kind}.html')
 
 def page(kind, **kwargs):
     return HTMLResponse(pages[kind].render(**kwargs))
+
+
+def account_request(flow):
+    params = flow['params']
+    return (flow['client'] == BROWSER and params.resource == MAIN
+            and str(params.redirect_uri) == ISSUER + '/account/callback'
+            and set(params.scopes) == {'eda:access', 'eda:data'})
 
 
 class PasswordAttempts:
@@ -65,6 +75,18 @@ class Login:
         self.attempts = PasswordAttempts()
         self.slots = asyncio.Semaphore(2)
 
+    def consent_value(self, session, expires):
+        key = self.issuer.accounts.config['cookieKey'].encode()
+        message = f'account-consent-v1:{session[0]}:{session[2]}:{expires}'.encode()
+        return f'{expires}.' + hmac.digest(key, message, 'sha256').hex()
+
+    def remembered(self, request, session):
+        value = request.cookies.get(CONSENT, '')
+        expires, _, _ = value.partition('.')
+        return (value.isascii() and len(expires) == 10 and expires.isdecimal()
+                and time.time() < int(expires)
+                and hmac.compare_digest(value, self.consent_value(session, expires)))
+
     def signed_in(self, flow, user, response):
         flow['subject'], flow['email'] = user['id'], user['email']
         flow['csrf'] = random_id()
@@ -83,6 +105,10 @@ class Login:
         if request.method == 'GET':
             if session:
                 flow['subject'], flow['email'] = session[0], session[2]
+                account = account_request(flow)
+                if account and self.remembered(request, session):
+                    self.issuer.flows.get(ticket, consume=True)
+                    return self.issuer.finish(flow, True)
                 return page('consent', flow=flow, email=session[2])
             return page('login', flow=flow, providers=self.providers)
 
@@ -93,8 +119,14 @@ class Login:
         if action in ('cancel', 'allow'):
             if action == 'allow' and (not session or (flow.get('subject'), flow.get('email')) != (session[0], session[2])):
                 return error()
-            self.issuer.flows.get(ticket, consume=True)
-            return self.issuer.finish(flow, action == 'allow')
+            if self.issuer.flows.get(ticket, consume=True) is not flow:
+                return error()
+            response = self.issuer.finish(flow, action == 'allow')
+            if action == 'allow' and account_request(flow):
+                value = self.consent_value(session, int(time.time()) + CONSENT_TTL)
+                response.set_cookie(CONSENT, value, max_age=CONSENT_TTL, secure=True,
+                                    httponly=True, samesite='lax')
+            return response
         if action == 'switch':
             self.sessions.get(sid, consume=True)
             flow.pop('subject', None)
