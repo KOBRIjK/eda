@@ -36,7 +36,7 @@ class OwnerLavka(BearerGate):
 
     async def dispatch(self, scope, receive, send, profile, allowed):
         # Only the verified owner can reach the existing local service. No network
-        # forwarding, second checkout state, delegated user or request replay.
+        # forwarding, delegated user or request replay.
         await self.app(scope, receive, send)
 
 

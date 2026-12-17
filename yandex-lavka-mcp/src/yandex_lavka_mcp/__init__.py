@@ -1,4 +1,4 @@
-"""MCP server for Yandex Lavka grocery ordering."""
+"""MCP server for Yandex Lavka catalog and cart management."""
 
 from importlib.metadata import PackageNotFoundError, version
 

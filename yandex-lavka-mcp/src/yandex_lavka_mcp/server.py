@@ -1,18 +1,8 @@
-"""FastMCP server exposing Lavka tools to Claude.
-
-Money safety: placing an order is split into two tools. ``checkout_preview``
-returns the full summary and charges nothing. ``confirm_order`` performs the
-real charge and refuses unless the caller passes back the exact total from a
-recent preview AND the live cart still matches that preview (same version and
-total) at submit time — so the card is never charged an amount or a cart the
-user did not approve. The "user said yes" step is a convention the model is
-told to honour; the hard, enforced guarantee is the preview/cart match.
-"""
+"""Lavka catalog and shared cart. Checkout happens manually in Lavka."""
 
 from __future__ import annotations
 
 import os
-import time
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
@@ -35,14 +25,6 @@ mcp = FastMCP(
     token_verifier=_verifier,
     auth=_verifier.auth_settings() if _verifier else None,
 )
-
-# In-process record of the last checkout preview. confirm_order checks against
-# it so the model cannot place an order it never previewed, and cannot place one
-# for a total different from what the user approved.
-_LAST_PREVIEW: dict[str, Any] = {}
-
-_PRICE_TOLERANCE = 0.01
-_PREVIEW_TTL_SECONDS = 180  # a confirm must follow its preview within this window
 
 
 def _load() -> Config:
@@ -98,7 +80,6 @@ def set_location(
 
     Provide either lat+lon coordinates or a saved address_id. Persists to config.
     """
-    _LAST_PREVIEW.clear()  # location drives catalog/prices; any prior preview is stale
     config = _load()
     config.location = Location(lat=lat, lon=lon, address_id=address_id, label=label)
     if not config.location.is_set():
@@ -123,8 +104,7 @@ def _apply_address(
     place_id: str | None = None,
     country: str | None = None,
 ) -> None:
-    """Point the config at a delivery address: coords + additionalData + the
-    placeId/country needed to place an order."""
+    """Set the delivery location for the catalog and shared cart."""
     config.location = Location(lat=lat, lon=lon, label=label)
     address: dict[str, Any] = {}
     if city:
@@ -167,10 +147,7 @@ async def use_address(
     """Switch delivery to one of your saved addresses, matched by name.
 
     Catalog, cart and prices are location-scoped, so this re-points everything.
-    A saved address carries city/street/house; pass flat/entrance/comment if the
-    order needs them.
     """
-    _LAST_PREVIEW.clear()
     try:
         addresses = await _with_client(lambda c: c.list_addresses(), require_location=False)
     except Exception as exc:  # noqa: BLE001
@@ -214,7 +191,6 @@ async def set_delivery_address(
     Resolves the address to coordinates + city/street/house via Lavka's own geo
     search. Example: set_delivery_address("Казань, улица Баумана, 1", flat="12").
     """
-    _LAST_PREVIEW.clear()
     try:
         resolved = await _with_client(lambda c: c.resolve_address(query), require_location=False)
     except Exception as exc:  # noqa: BLE001
@@ -391,7 +367,6 @@ async def add_to_cart(
     one. After adding, check the returned cart's `warning` and each item's
     `unavailable_on_depot`; drop any flagged item with update_cart_item(id, 0).
     """
-    _LAST_PREVIEW.clear()  # cart changed; any prior preview is stale
     try:
         cart = await _with_client(lambda c: c.add_to_cart(product_id, quantity, price=price))
         return {"ok": True, "cart": cart}
@@ -402,7 +377,6 @@ async def add_to_cart(
 @mcp.tool()
 async def update_cart_item(product_id: str, quantity: int) -> dict[str, Any]:
     """Set the exact quantity of a cart item. quantity=0 removes it. No charge."""
-    _LAST_PREVIEW.clear()
     try:
         cart = await _with_client(lambda c: c.set_cart_item(product_id, quantity))
         return {"ok": True, "cart": cart}
@@ -413,204 +387,9 @@ async def update_cart_item(product_id: str, quantity: int) -> dict[str, Any]:
 @mcp.tool()
 async def clear_cart() -> dict[str, Any]:
     """Remove everything from the cart. No charge."""
-    _LAST_PREVIEW.clear()
     try:
         cart = await _with_client(lambda c: c.clear_cart())
         return {"ok": True, "cart": cart}
-    except Exception as exc:  # noqa: BLE001
-        return _err(exc)
-
-
-# -- checkout (two-step) ---------------------------------------------------
-
-
-@mcp.tool()
-async def checkout_preview() -> dict[str, Any]:
-    """Preview the order: items, delivery fee, ETA, address, payment, TOTAL.
-
-    Charges NOTHING. Show the returned total to the user and ask them to confirm
-    it out loud before calling confirm_order. Always run this before confirming.
-
-    If the summary has a `warning`, or `available_for_checkout` is false, or any
-    item has `unavailable_on_depot: true`, the order will be REFUSED — fix the
-    cart (remove/replace those items) and preview again before confirming.
-    """
-    try:
-        summary = await _with_client(lambda c: c.checkout_preview())
-        _LAST_PREVIEW.clear()
-        _LAST_PREVIEW.update(summary)
-        _LAST_PREVIEW["_ts"] = time.time()
-        return {
-            "ok": True,
-            "summary": summary,
-            "next_step": (
-                "Show this total to the user and get an explicit yes. Then call "
-                "confirm_order(confirmed_total=<the total above>)."
-            ),
-        }
-    except Exception as exc:  # noqa: BLE001
-        return _err(exc)
-
-
-@mcp.tool()
-async def confirm_order(confirmed_total: float) -> dict[str, Any]:
-    """Place the order and CHARGE the card. Irreversible — real money.
-
-    Call ONLY after checkout_preview was run and the user explicitly said yes to
-    the previewed total. Pass that exact total as confirmed_total. The order is
-    refused unless: a preview was run recently, confirmed_total matches it, and —
-    critically — the live cart still matches the previewed cart at submit time
-    (same version and total). If anything drifted, nothing is charged and you
-    must preview + confirm again.
-
-    Returns the order id and payment_status. "wait_user_action" means the bank
-    requires 3-D Secure — give the user redirect_url to finish paying.
-    cancel_order cancels.
-    """
-    if not _LAST_PREVIEW:
-        return _err(
-            LavkaError(
-                "No fresh checkout preview. Run checkout_preview first, show the "
-                "user the total, and confirm before ordering."
-            )
-        )
-    age = time.time() - float(_LAST_PREVIEW.get("_ts") or 0)
-    if age > _PREVIEW_TTL_SECONDS:
-        _LAST_PREVIEW.clear()
-        return _err(
-            LavkaError(
-                "The checkout preview is stale (older than "
-                f"{_PREVIEW_TTL_SECONDS}s). Re-run checkout_preview and confirm again."
-            )
-        )
-    preview_total = _LAST_PREVIEW.get("total")
-    if preview_total is None:
-        return _err(LavkaError("Preview had no total; re-run checkout_preview."))
-    if abs(float(confirmed_total) - float(preview_total)) > _PRICE_TOLERANCE:
-        return _err(
-            LavkaError(
-                f"Confirmed total {confirmed_total} does not match the previewed "
-                f"total {preview_total}. Re-run checkout_preview and confirm the "
-                "current amount."
-            )
-        )
-    expected_version = _LAST_PREVIEW.get("cart_version")
-    try:
-        # place_order re-reads the cart and aborts (charges nothing) if it drifted
-        # from the previewed total/version.
-        result = await _with_client(
-            lambda c: c.place_order(
-                confirmed_total=float(confirmed_total), expected_cart_version=expected_version
-            )
-        )
-        _LAST_PREVIEW.clear()
-        status = result.get("payment_status")
-        note = None
-        if status == "wait_user_action" and result.get("redirect_url"):
-            note = (
-                "Order created but the bank requires 3-D Secure. Open redirect_url "
-                "to finish paying, or cancel_order to cancel."
-            )
-        elif status not in ("success", "paid", "hold"):
-            note = (
-                f"Order created (payment status: {status}). Payment may not be "
-                "complete — check the Lavka app; cancel_order can cancel."
-            )
-        return {"ok": True, "order": result, "note": note}
-    except Exception as exc:  # noqa: BLE001
-        return _err(exc)
-
-
-@mcp.tool()
-async def cancel_order(order_id: str) -> dict[str, Any]:
-    """Cancel an order by id (e.g. one returned by confirm_order/active_orders)."""
-    try:
-        result = await _with_client(lambda c: c.cancel_order(order_id), require_location=False)
-        return {"ok": bool(result.get("cancelled")), "result": result}
-    except Exception as exc:  # noqa: BLE001
-        return _err(exc)
-
-
-@mcp.tool()
-async def list_payment_methods() -> dict[str, Any]:
-    """List the user's saved cards and which is the default. Read-only.
-
-    Use a returned `id` with set_payment_method to choose which card an order
-    charges. By default the order uses the account default card.
-    """
-    try:
-        info = await _with_client(lambda c: c.list_payment_methods())
-        return {"ok": True, **info}
-    except Exception as exc:  # noqa: BLE001
-        return _err(exc)
-
-
-@mcp.tool()
-async def set_payment_method(card_id: str) -> dict[str, Any]:
-    """Choose which saved card orders will charge (persists). Pass an `id` from
-    list_payment_methods. Pass an empty string to revert to the account default.
-    """
-    try:
-        chosen = None
-        if card_id:
-            methods = (await _with_client(lambda c: c.list_payment_methods())).get("methods") or []
-            chosen = next((m for m in methods if m.get("id") == card_id), None)
-            if not chosen:
-                labels = [f"{m.get('label')} ({m.get('id')})" for m in methods]
-                return _err(ValueError(f"No such card {card_id!r}. You have: {labels}"))
-    except Exception as exc:  # noqa: BLE001
-        return _err(exc)
-    config = _load()
-    config.context["paymentMethodId"] = card_id
-    save_config(config)
-    return {"ok": True, "chosen": chosen or "account default"}
-
-
-# -- orders ----------------------------------------------------------------
-
-
-@mcp.tool()
-async def active_orders() -> dict[str, Any]:
-    """Currently tracked orders with status and ETA. Read-only.
-
-    Covers in-progress orders (Lavka's order-tracking feed); past orders are in
-    order_history.
-    """
-    try:
-        orders = await _with_client(lambda c: c.tracked_orders())
-        return {"ok": True, "orders": orders}
-    except Exception as exc:  # noqa: BLE001
-        return _err(exc)
-
-
-@mcp.tool()
-async def order_history(limit: int = 20, last_order_id: str | None = None) -> dict[str, Any]:
-    """Get list of past orders. Read-only.
-
-    Use last_order_id from the last result for pagination (pass it as last_order_id
-    to fetch the next page). Returns order id, status, total, items count, date.
-    """
-    try:
-        orders = await _with_client(
-            lambda c: c.order_history(limit=limit, last_order_id=last_order_id),
-            require_location=False,
-        )
-        return {"ok": True, "orders": orders}
-    except Exception as exc:  # noqa: BLE001
-        return _err(exc)
-
-
-@mcp.tool()
-async def get_order(order_id: str) -> dict[str, Any]:
-    """Get full details of a specific order: items, totals, address, status, payment.
-
-    Pass an order_id from order_history or active_orders.
-    """
-    try:
-        order = await _with_client(
-            lambda c: c.get_order(order_id), require_location=False
-        )
-        return {"ok": True, "order": order}
     except Exception as exc:  # noqa: BLE001
         return _err(exc)
 
@@ -629,7 +408,7 @@ def run() -> None:
     if exposed and _verifier is None and not opted_out:
         raise SystemExit(
             "Refusing to start: transport is network-exposed HTTP but no OAuth is "
-            "configured (this endpoint places real orders). Set "
+            "configured (this endpoint changes the shared cart). Set "
             "YANDEX_LAVKA_MCP_OAUTH_ISSUER, or set "
             "YANDEX_LAVKA_MCP_ALLOW_INSECURE=1 if it's fronted by your own auth."
         )

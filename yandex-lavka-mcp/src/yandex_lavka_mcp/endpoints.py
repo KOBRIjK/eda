@@ -1,11 +1,5 @@
 """Central registry of Lavka internal-API endpoints.
 
-Lavka has no public API. Every path here was captured live from
-``lavka.yandex.ru``'s own frontend traffic on 2026-07-19 (logged-in session),
-except ``order_create`` which only fires when you press "Оплатить" and was not
-triggered (it would place a real order). All data calls sit under
-``/api/v1/providers/*``. Any value can be overridden at runtime from
-``config.json`` (``base_url`` / ``endpoints``) without touching code.
 """
 
 from __future__ import annotations
@@ -27,28 +21,10 @@ DEFAULT_ENDPOINTS: dict[str, dict[str, str]] = {
     # Cart — CONFIRMED
     "cart_get": {"method": "POST", "path": "/api/v1/providers/cart/v1/retrieve"},
     "cart_update": {"method": "POST", "path": "/api/v1/providers/cart/v1/update"},
-    # Checkout — CONFIRMED (page scaffold; order totals come from the cart)
-    "checkout_layout": {"method": "POST", "path": "/api/v1/providers/orders/v1/checkout-layout"},
-    "set_payment": {"method": "POST", "path": "/api/v1/providers/cart/v1/set-payment"},
     # Addresses / geo — CONFIRMED
     "favorite_addresses": {"method": "POST", "path": "/api/v1/providers/address/v1/get-favorite-addresses"},
     "geo_suggest": {"method": "POST", "path": "/api/v1/providers/geo/v1/suggest"},
     "geo_geocode": {"method": "POST", "path": "/api/v1/providers/geo/v1/geocode"},
-    # Orders — CONFIRMED tracking
-    "tracked_orders": {"method": "GET", "path": "/api/v1/providers/orders-tracking/v1/tracked-orders"},
-    # Order history — CONFIRMED (captured 2026-08-25 from live traffic)
-    "order_history": {"method": "GET", "path": "/api/v1/orders/v1/history/list"},
-    "order_detail": {"method": "GET", "path": "/api/v1/orders/v1/history/{orderId}"},
-    "cancel_order": {"method": "POST", "path": "/api/v1/orders/{orderId}/cancel"},
-    # Place order — CONFIRMED (captured 2026-07-19 from a real "Оплатить"). NOT
-    # under /providers/. Submit returns {data:{orderId}} and triggers a charge on
-    # the on-file card; payment then progresses via payments/v1/status and may
-    # require 3-D Secure (status "wait_user_action" + redirectUrl).
-    "order_create": {"method": "POST", "path": "/api/v1/orders/submit"},
-    "payment_status": {"method": "POST", "path": "/api/v1/providers/payments/v1/status"},
-    "payment_methods": {"method": "POST", "path": "/api/v1/providers/payments/v1/methods"},
-    # order_cancel path is dynamic (/api/v1/orders/{orderId}/cancel) — built in
-    # client.cancel_order, not via this registry.
 }
 
 
