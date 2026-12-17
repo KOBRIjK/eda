@@ -13,7 +13,7 @@ import social
 from accounts import Accounts, add_user, binding, initial, random_id
 from eda_oauth import BearerGate, Settings
 from oauth import BROWSER, ISSUER, MAIN, LAVKA
-from server import CONSENT, CONSENT_TTL, PasswordAttempts, SESSION, create_app
+from server import CONSENT, CONSENT_TTL, PasswordAttempts, SESSION, create_app, page
 
 EMAIL = 'person@example.org'
 PASSWORD = random_id()
@@ -28,6 +28,16 @@ def query(response):
 
 def csrf(response):
     return re.search(r'name="uid" value="([^"]+)"', response.text)[1]
+
+
+class TemplateTest(unittest.TestCase):
+    def test_consent_escapes_external_values(self):
+        flow = dict(client='<client>', csrf='"test"', params=dict(scopes=['<scope>']))
+        html = page('consent', flow=flow, email='<email>').body.decode()
+        for value in ('client', 'scope', 'email'):
+            self.assertIn(f'&lt;{value}&gt;', html)
+            self.assertNotIn(f'<{value}>', html)
+        self.assertIn('value="&#34;test&#34;"', html)
 
 
 class LoginTest(unittest.TestCase):
@@ -82,9 +92,8 @@ class LoginTest(unittest.TestCase):
         self.assertEqual(result.status_code, 302)
         page = self.web.get(result.headers['location'])
         self.assertEqual(page.headers['referrer-policy'], 'same-origin')
-        self.assertIn('Яндекс ID', page.text)
-        self.assertIn('Google', page.text)
-        self.assertIn('href="/account/request">Запросить доступ</a>', page.text)
+        for provider in ('google', 'yandex'):
+            self.assertIn(f'value="{provider}"', page.text)
         return csrf(page)
 
     def post(self, uid, action, **data):
@@ -107,22 +116,10 @@ class LoginTest(unittest.TestCase):
             self.assertEqual(self.web.get(url, params=params).status_code, 400)
         self.assertEqual(response.status_code, 303)
         page = self.web.get('/login')
-        self.assertIn('Разрешить доступ', page.text)
         self.assertIn(self.expected_email, page.text)
         self.assertNotIn(self.params['resource'], page.text)
-        if self.params['client_id'] == BROWSER:
-            self.assertIn('Личный кабинет Eda', page.text)
-            self.assertNotIn(BROWSER, page.text)
-        else:
+        if self.params['client_id'] != BROWSER:
             self.assertIn(self.params['client_id'], page.text)
-        for scope, description in {
-            'eda:access': 'Входить в Eda',
-            'eda:data': 'изменять ваши запасы продуктов и сохранённые блюда',
-            'eda:fatsecret': 'изменять данные в вашем аккаунте FatSecret',
-            'eda:lavka': 'Выбирать адрес, просматривать каталог Яндекс Лавки, менять корзину и видеть историю, состав и статус заказов',
-        }.items():
-            self.assertNotIn(scope, page.text)
-            self.assertEqual(description in page.text, scope in self.params['scope'].split())
         uid = csrf(page)
         result = query(self.post(uid, 'allow'))
         self.assertEqual(self.post(uid, 'allow').status_code, 400)
@@ -197,19 +194,18 @@ class LoginTest(unittest.TestCase):
                        dict(scope='eda:access eda:data eda:fatsecret')):
             self.web.get('/auth', params={**self.params, **change})
             page = self.web.get('/login')
-            self.assertIn('Разрешить доступ', page.text)
-            self.assertNotIn('180 дней', page.text)
+            self.assertIn(EMAIL, page.text)
 
     def test_consent_expiry_and_tampering(self):
         self.grant('password')
         with patch('server.time', wraps=time) as clock:
             clock.time.return_value = time.time() + CONSENT_TTL + 1
             self.web.get('/auth', params=self.params)
-            self.assertIn('180 дней', self.web.get('/login').text)
+            self.assertIn(EMAIL, self.web.get('/login').text)
         value = self.web.cookies.get(CONSENT)
         self.web.cookies.set(CONSENT, value + 'x', domain=urlsplit(ISSUER).hostname, path='/')
         self.web.get('/auth', params=self.params)
-        self.assertIn('180 дней', self.web.get('/login').text)
+        self.assertIn(EMAIL, self.web.get('/login').text)
 
     def test_consent_is_bound_to_profile(self):
         self.grant('password')
@@ -224,7 +220,7 @@ class LoginTest(unittest.TestCase):
             uid = csrf(client.get('/login'))
             client.post('/login', headers=ORIGIN, data=dict(uid=uid, action='password',
                                                           email=other['email'], password=PASSWORD))
-            self.assertIn('180 дней', client.get('/login').text)
+            self.assertIn(other['email'], client.get('/login').text)
 
     def test_google(self):
         self.verify_flow('google')
@@ -356,15 +352,15 @@ class LoginTest(unittest.TestCase):
             connect.return_value.__enter__.return_value.execute.return_value.fetchone.return_value = (False,)
             params = self.start_social('google')
             response = self.web.get('/login/google', params=params)
-        self.assertIn('Аккаунт не привязан', response.text)
+        self.assertRegex(response.text, r'<code>[^<]+</code>')
         self.assertNotIn(SESSION, self.web.cookies)
 
     def test_unbound(self):
         self.subject = 'not-linked'
         params = self.start_social('google')
         response = self.web.get('/login/google', params=params)
-        self.assertIn('Аккаунт не привязан', response.text)
-        self.assertIn('Войти', self.web.get('/login').text)
+        self.assertRegex(response.text, r'<code>[^<]+</code>')
+        self.assertIn('name="uid"', self.web.get('/login').text)
 
     def test_configuration(self):
         self.assertFalse(social.providers({}))

@@ -26,7 +26,7 @@ def config_path() -> Path:
     return config_dir() / "config.json"
 
 
-@dataclass
+@dataclass(repr=False)
 class Location:
     """Delivery point. Lavka is location-scoped: catalog and cart depend on it."""
 
@@ -74,7 +74,7 @@ DEFAULT_CONTEXT: dict[str, Any] = {
 }
 
 
-@dataclass
+@dataclass(repr=False)
 class Config:
     cookies: dict[str, str] = field(default_factory=dict)
     headers: dict[str, str] = field(default_factory=dict)
@@ -82,8 +82,7 @@ class Config:
     # Delivery/request context Lavka wants on every call (address block, depot
     # type, currency, delivery type). Seeded from DEFAULT_CONTEXT.
     context: dict[str, Any] = field(default_factory=lambda: dict(DEFAULT_CONTEXT))
-    # Optional overrides captured from live traffic (see endpoints.py). Empty by
-    # default: the code falls back to the seeded defaults.
+    # Preserve legacy fields on save. They cannot change the destination.
     base_url: str | None = None
     endpoints: dict[str, Any] = field(default_factory=dict)
 

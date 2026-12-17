@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 
 import httpx
@@ -53,6 +54,25 @@ def _token(private_key, **claims):
 def test_build_token_verifier_disabled_without_env(monkeypatch):
     monkeypatch.delenv("YANDEX_LAVKA_MCP_OAUTH_ISSUER", raising=False)
     assert build_token_verifier() is None
+
+
+async def test_auth_logs_do_not_include_subject_or_exception(keypair, monkeypatch, caplog, capsys):
+    private, public = keypair
+    verifier = _verifier(public)
+    marker = "private-auth-fixture"
+    monkeypatch.setenv("YANDEX_LAVKA_MCP_LOG_AUTH", "1")
+    caplog.set_level(logging.INFO)
+    assert await verifier.verify_token(_token(private, sub=marker)) is not None
+
+    def failed_lookup(token):
+        raise ValueError(marker)
+
+    monkeypatch.setattr(verifier, "_signing_key", failed_lookup)
+    assert await verifier.verify_token(marker) is None
+    assert "Lavka token verified" in caplog.text
+    assert "Lavka token verification failed" in caplog.text
+    assert marker not in caplog.text
+    assert marker not in capsys.readouterr().err
 
 
 async def test_valid_token_accepted(keypair):

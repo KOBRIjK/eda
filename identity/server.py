@@ -1,5 +1,5 @@
-import asyncio
 import hmac
+import asyncio
 import os
 from ipaddress import ip_address
 import time
@@ -23,11 +23,17 @@ from oauth import BROWSER, MAIN, FLOW_COOKIE, ISSUER, Issuer, Temporary, error, 
 SESSION = '__Host-eda-identity'
 CONSENT = '__Host-eda-account-consent'
 CONSENT_TTL = 180 * 86400
-template = Environment(loader=FileSystemLoader(Path(__file__).parent), autoescape=True).get_template('page.html')
+web_dir = Path(os.environ.get('EDA_WEB_DIR') or Path(__file__).resolve().parents[2] / 'eda-web')
+template_dir = web_dir / 'website/frontend/templates/identity'
+templates = Environment(loader=FileSystemLoader(template_dir), autoescape=True, auto_reload=False)
+# Validate the complete set at startup, before accepting login requests.
+templates.get_template('base.html')
+pages = {kind: templates.get_template(f'{kind}.html')
+         for kind in ('login', 'consent', 'unbound', 'logout', 'done', 'error')}
 
 
 def page(kind, **kwargs):
-    return HTMLResponse(template.render(kind=kind, **kwargs))
+    return HTMLResponse(pages[kind].render(**kwargs))
 
 
 def account_request(flow):
@@ -103,8 +109,7 @@ class Login:
                 if account and self.remembered(request, session):
                     self.issuer.flows.get(ticket, consume=True)
                     return self.issuer.finish(flow, True)
-                return page('consent', flow=flow, remember=account, days=CONSENT_TTL // 86400,
-                            email=session[2])
+                return page('consent', flow=flow, email=session[2])
             return page('login', flow=flow, providers=self.providers)
 
         form = await request.form()

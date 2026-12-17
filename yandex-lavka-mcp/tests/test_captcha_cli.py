@@ -1,6 +1,7 @@
 import runpy
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -11,6 +12,25 @@ def helper():
     if not script.is_file():  # The Compose suite lives separately from the packaged source.
         script = Path("/sources/lavka/scripts/solve_captcha.py")
     return runpy.run_path(str(script))
+
+
+@pytest.mark.parametrize("redirect_on_home", [True, False])
+def test_api_redirect_stops_manual_check(helper, redirect_on_home):
+    ctx = Mock()
+    home = ctx.request.get.return_value
+    home.ok = not redirect_on_home
+    home.text.return_value = ""
+    response = ctx.request.post.return_value
+    response.ok = False
+    with pytest.raises(ValueError):
+        helper["search"](ctx)
+    assert ctx.request.get.call_args.kwargs["max_redirects"] == 0
+    if redirect_on_home:
+        home.text.assert_not_called()
+        ctx.request.post.assert_not_called()
+    else:
+        assert ctx.request.post.call_args.kwargs["max_redirects"] == 0
+        response.json.assert_not_called()
 
 
 def test_help_and_missing_dependency(helper, monkeypatch, tmp_path, capsys):

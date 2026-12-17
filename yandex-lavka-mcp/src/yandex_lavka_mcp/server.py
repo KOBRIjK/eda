@@ -10,7 +10,11 @@ from mcp.server.fastmcp import FastMCP
 from .auth import build_token_verifier
 from .client import LavkaClient
 from .config import Config, Location, load_config, save_config
-from .errors import LavkaError
+from .endpoints import resolve_base_url
+from .errors import (
+    LavkaApiError, LavkaAuthError, LavkaCaptchaError, LavkaCatalogError, LavkaConfigError,
+    LavkaLocationError, LavkaRedirectError,
+)
 
 # Host/port only matter for the HTTP transports; harmless for stdio.
 _HOST = os.environ.get("YANDEX_LAVKA_MCP_HOST", "127.0.0.1")
@@ -32,21 +36,32 @@ def _load() -> Config:
 
 
 def _err(exc: Exception) -> dict[str, Any]:
-    return {"ok": False, "error": str(exc)}
+    """Only fixed messages may cross the MCP boundary, even for typed errors."""
+    if isinstance(exc, LavkaAuthError):
+        message = "Lavka session missing or expired. Refresh the session privately."
+    elif isinstance(exc, LavkaLocationError):
+        message = "Check the delivery location. Use list_addresses or set_delivery_address."
+    elif isinstance(exc, LavkaConfigError):
+        message = "Check Lavka configuration. Use the built-in HTTPS origin, routes and allowed headers."
+    elif isinstance(exc, LavkaRedirectError):
+        message = "Lavka redirect blocked. Check the session and verify the cart before retrying."
+    elif isinstance(exc, LavkaCaptchaError):
+        message = "Yandex captcha required. Complete manual verification on the connector network."
+    elif isinstance(exc, LavkaCatalogError):
+        message = "Check category and group IDs with list_categories or omit the subcategory filter."
+    elif isinstance(exc, LavkaApiError) and exc.status == 409:
+        message = "Lavka cart changed. Read view_cart before updating it again."
+    else:
+        message = "Lavka request failed. If you changed the cart, check its contents before retrying."
+    return {"ok": False, "error": message}
 
 
 async def _with_client(fn, *, require_location: bool = True):
     config = _load()
     if not config.is_authenticated():
-        raise LavkaError(
-            "Not signed in. See the account setup instructions in the README "
-            "to configure your Lavka session."
-        )
+        raise LavkaAuthError("Missing session.")
     if require_location and not config.location.is_set():
-        raise LavkaError(
-            "No delivery location set. Use set_delivery_address(\"город, улица, дом\"), "
-            "use_address(name), or set_location(lat, lon) first."
-        )
+        raise LavkaLocationError("Missing location.")
     async with LavkaClient(config) as client:
         return await fn(client)
 
@@ -60,13 +75,16 @@ def lavka_status() -> dict[str, Any]:
 
     Read-only. Call this first to check setup before other tools.
     """
-    config = _load()
-    return {
-        "authenticated": config.is_authenticated(),
-        "location_set": config.location.is_set(),
-        "location": config.location.to_dict() if config.location.is_set() else None,
-        "base_url": config.base_url or "default",
-    }
+    try:
+        config = _load()
+        return {
+            "authenticated": config.is_authenticated(),
+            "location_set": config.location.is_set(),
+            "location": config.location.to_dict() if config.location.is_set() else None,
+            "base_url": resolve_base_url(config.base_url) if config.base_url else "default",
+        }
+    except Exception as exc:  # noqa: BLE001
+        return _err(exc)
 
 
 @mcp.tool()
@@ -80,12 +98,15 @@ def set_location(
 
     Provide either lat+lon coordinates or a saved address_id. Persists to config.
     """
-    config = _load()
-    config.location = Location(lat=lat, lon=lon, address_id=address_id, label=label)
-    if not config.location.is_set():
-        return _err(ValueError("Provide lat+lon or address_id."))
-    save_config(config)
-    return {"ok": True, "location": config.location.to_dict()}
+    try:
+        config = _load()
+        config.location = Location(lat=lat, lon=lon, address_id=address_id, label=label)
+        if not config.location.is_set():
+            return {"ok": False, "error": "Provide lat+lon or address_id."}
+        save_config(config)
+        return {"ok": True, "location": config.location.to_dict()}
+    except Exception as exc:  # noqa: BLE001
+        return _err(exc)
 
 
 def _apply_address(
@@ -150,36 +171,35 @@ async def use_address(
     """
     try:
         addresses = await _with_client(lambda c: c.list_addresses(), require_location=False)
+        key = name.strip().lower()
+        match = next(
+            (a for a in addresses if key in (a.get("label") or "").lower()),
+            None,
+        ) or next(
+            (a for a in addresses if key in (a.get("full_address") or "").lower()),
+            None,
+        )
+        if not match:
+            return {"ok": False, "error": "No matching saved address. Use list_addresses first."}
+        config = _load()
+        _apply_address(
+            config,
+            lat=match.get("lat"),
+            lon=match.get("lon"),
+            city=match.get("city"),
+            street=match.get("street"),
+            house=match.get("house"),
+            label=match.get("label"),
+            flat=flat or match.get("flat"),
+            entrance=entrance or match.get("entrance"),
+            floor=match.get("floor"),
+            comment=comment or match.get("comment"),
+            place_id=match.get("place_id"),
+            country=match.get("country"),
+        )
+        return {"ok": True, "location": config.location.to_dict(), "address": config.context["additionalData"]}
     except Exception as exc:  # noqa: BLE001
         return _err(exc)
-    key = name.strip().lower()
-    match = next(
-        (a for a in addresses if key in (a.get("label") or "").lower()),
-        None,
-    ) or next(
-        (a for a in addresses if key in (a.get("full_address") or "").lower()),
-        None,
-    )
-    if not match:
-        names = [a.get("label") for a in addresses]
-        return _err(ValueError(f"No saved address matches {name!r}. You have: {names}"))
-    config = _load()
-    _apply_address(
-        config,
-        lat=match.get("lat"),
-        lon=match.get("lon"),
-        city=match.get("city"),
-        street=match.get("street"),
-        house=match.get("house"),
-        label=match.get("label"),
-        flat=flat or match.get("flat"),
-        entrance=entrance or match.get("entrance"),
-        floor=match.get("floor"),
-        comment=comment or match.get("comment"),
-        place_id=match.get("place_id"),
-        country=match.get("country"),
-    )
-    return {"ok": True, "location": config.location.to_dict(), "address": config.context["additionalData"]}
 
 
 @mcp.tool()
@@ -193,29 +213,29 @@ async def set_delivery_address(
     """
     try:
         resolved = await _with_client(lambda c: c.resolve_address(query), require_location=False)
+        config = _load()
+        _apply_address(
+            config,
+            lat=resolved.get("lat"),
+            lon=resolved.get("lon"),
+            city=resolved.get("city"),
+            street=resolved.get("street"),
+            house=resolved.get("house"),
+            label=resolved.get("text"),
+            flat=flat,
+            entrance=entrance or resolved.get("entrance"),
+            comment=comment,
+            place_id=resolved.get("place_id"),
+            country=resolved.get("country"),
+        )
+        return {
+            "ok": True,
+            "resolved": resolved.get("text"),
+            "location": config.location.to_dict(),
+            "address": config.context["additionalData"],
+        }
     except Exception as exc:  # noqa: BLE001
         return _err(exc)
-    config = _load()
-    _apply_address(
-        config,
-        lat=resolved.get("lat"),
-        lon=resolved.get("lon"),
-        city=resolved.get("city"),
-        street=resolved.get("street"),
-        house=resolved.get("house"),
-        label=resolved.get("text"),
-        flat=flat,
-        entrance=entrance or resolved.get("entrance"),
-        comment=comment,
-        place_id=resolved.get("place_id"),
-        country=resolved.get("country"),
-    )
-    return {
-        "ok": True,
-        "resolved": resolved.get("text"),
-        "location": config.location.to_dict(),
-        "address": config.context["additionalData"],
-    }
 
 
 # -- catalog ---------------------------------------------------------------
@@ -449,9 +469,8 @@ _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", ""}
 def run() -> None:
     # stdio for local clients; streamable-http for a remote (phone/claude.ai) deploy.
     transport = os.environ.get("YANDEX_LAVKA_MCP_TRANSPORT", "stdio")
-    # Fail closed: a network-exposed HTTP transport that can spend real money MUST
-    # be authenticated. Refuse to start otherwise (override only with an explicit
-    # opt-out if you front it with your own auth).
+    # Network access to the shared cart and private order history requires
+    # authentication here or at an explicitly configured gateway.
     exposed = transport != "stdio" and _HOST not in _LOOPBACK_HOSTS
     opted_out = os.environ.get("YANDEX_LAVKA_MCP_ALLOW_INSECURE") == "1"
     if exposed and _verifier is None and not opted_out:

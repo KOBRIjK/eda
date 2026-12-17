@@ -18,8 +18,8 @@ Configuration (env vars):
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
-import sys
 
 import httpx
 from mcp.server.auth.provider import AccessToken, TokenVerifier
@@ -96,20 +96,19 @@ class JwksTokenVerifier(TokenVerifier):
                 # Require an expiry — reject tokens minted without `exp`.
                 options={"verify_aud": bool(self.audience), "require": ["exp"]},
             )
-        except Exception as e:  # noqa: BLE001 - any decode/verify failure = unauthorized
-            print(f"[yandex-lavka-mcp] token rejected: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+        except Exception:  # noqa: BLE001 - never log token, key IDs or provider errors
+            if os.environ.get("YANDEX_LAVKA_MCP_LOG_AUTH") == "1":
+                logging.getLogger(__name__).info("Lavka token verification failed")
             return None
 
         subject = claims.get("sub")
-        # Set YANDEX_LAVKA_MCP_LOG_AUTH=1 to print accepted subjects to stderr —
-        # use it once to discover your `sub`, then pin it in OAUTH_SUBJECTS.
-        if os.environ.get("YANDEX_LAVKA_MCP_LOG_AUTH"):
-            print(f"[yandex-lavka-mcp] authenticated subject={subject!r}", file=sys.stderr, flush=True)
         if self.allowed_subjects and str(subject) not in self.allowed_subjects:
             return None
         scopes = _scopes_from_claims(claims)
         if self.required_scopes and not set(self.required_scopes).issubset(scopes):
             return None
+        if os.environ.get("YANDEX_LAVKA_MCP_LOG_AUTH") == "1":
+            logging.getLogger(__name__).info("Lavka token verified")
         return AccessToken(
             token=token,
             client_id=str(claims.get("azp") or claims.get("client_id") or claims.get("aud") or ""),

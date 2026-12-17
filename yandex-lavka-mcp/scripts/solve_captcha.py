@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Get Yandex's captcha pass (`spravka` cookie) for a server whose IP is blocked.
 
-When Lavka answers a server with a captcha (the MCP says "Yandex anti-bot
-returned a captcha"), it is the server's IP that is flagged, not the session.
+When Lavka requests manual verification, use the same network as the connector.
 Solve the captcha once *through that IP* and give the server the resulting
 `spravka` cookie — requests from there pass again (the cookie lives ~30 days).
 
@@ -41,10 +40,14 @@ def save_result(path: Path, value: str) -> None:
 
 def search(ctx) -> dict:
     """One real Lavka API call with the browser's cookies (doesn't touch the page)."""
-    html = ctx.request.get(LAVKA + "/").text()
+    home = ctx.request.get(LAVKA + "/", max_redirects=0)
+    if not home.ok:
+        raise ValueError("Lavka session request failed")
+    html = home.text()
     m = re.search(r'"csrfToken":"([^"]+)"', html)
     r = ctx.request.post(
         LAVKA + "/api/v1/providers/search/v3/lavka",
+        max_redirects=0,
         data={"text": "молоко"},
         headers={
             "x-csrf-token": m.group(1) if m else "",
@@ -52,6 +55,8 @@ def search(ctx) -> dict:
             "x-captcha-service": "lavka",
         },
     )
+    if not r.ok:
+        raise ValueError("Lavka API request failed")
     data = r.json()
     if not isinstance(data, dict):
         raise ValueError("Unexpected service response")

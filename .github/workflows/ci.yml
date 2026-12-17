@@ -17,6 +17,12 @@ jobs:
         with:
           persist-credentials: false
 
+      # The real templates are tested in the private eda-web workflow.
+      - name: Prepare identity test fixtures
+        run: |
+          python identity/test_templates.py "$RUNNER_TEMP/ui"
+          echo "EDA_WEB_DIR=$RUNNER_TEMP/ui" >> "$GITHUB_ENV"
+
       - name: Start the test database
         run: |
           POSTGRES_PASSWORD="$(openssl rand -hex 24)"

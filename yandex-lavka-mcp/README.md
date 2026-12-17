@@ -48,11 +48,21 @@ Lavka's own address search).
 
 - Python 3.12+ · [FastMCP](https://github.com/modelcontextprotocol/python-sdk) · `httpx`.
 - `client.py` — the async API client (session auth, CSRF, request building, trims huge payloads).
-- `endpoints.py` — every API path in one place (overridable from config, no code change).
+- `endpoints.py` — the fixed HTTPS origin, paths and methods for session requests.
 - `server.py` — the MCP tools the assistant sees.
 
 The client uses the Lavka web API. Order history, details and tracking are read-only. Requests need a CSRF token from
 the homepage HTML plus `X-Lavka-Web-*` headers — the client handles this.
+
+The client sends session data only to `https://lavka.yandex.ru`. Any HTTP 3xx response
+stops the operation, including during CSRF refresh. Check `view_cart` before repeating
+a failed cart update. The client ignores environment proxy and CA overrides for session requests.
+Legacy `base_url` and `endpoints` settings must match the built-in routes. Only `Accept`,
+`Accept-Language` and `User-Agent` can be customized in `headers`.
+
+HTTP request logs omit Lavka URLs. MCP errors use fixed messages. With
+`YANDEX_LAVKA_MCP_LOG_AUTH=1`, the optional OAuth verifier logs the verification
+outcome without the subject or exception details.
 
 ## Setup in Eda
 

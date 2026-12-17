@@ -1,0 +1,18 @@
+"""Generate minimal form fixtures for public CI without access to eda-web."""
+import sys
+from pathlib import Path
+
+
+if __name__ == '__main__':
+    dest = Path(sys.argv[1]) / 'website/frontend/templates/identity'
+    dest.mkdir(parents=True)
+    for name, body in {
+        'base': '',
+        'login': '{% for name in providers %}value="{{ name }}"{% endfor %} name="uid" value="{{ flow.csrf }}"',
+        'consent': '{{ email }} {{ flow.client }} {{ flow.params.scopes|join(" ") }} name="uid" value="{{ flow.csrf }}"',
+        'unbound': '<code>{{ code }}</code>',
+        'logout': 'name="uid" value="{{ csrf }}"',
+        'done': 'done',
+        'error': 'error',
+    }.items():
+        (dest / f'{name}.html').write_text(body, encoding='utf-8')
