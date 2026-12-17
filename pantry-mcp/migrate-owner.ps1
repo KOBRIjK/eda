@@ -38,8 +38,8 @@ try {
     }
     Write-Output 'New full backup verified.'
     $attempted = $true
-    Invoke-EdaCompose -Arguments @('run', '--rm', '--no-deps', '-T', 'pantry',
-        'python', '/app/pantry/migrate_owner.py', '--after-backup')
+    Invoke-EdaCompose -Arguments @('run', '--rm', '--no-deps', '-T', '--entrypoint', 'python',
+        'access-admin', '/app/pantry/migrate_owner.py', '--after-backup')
 }
 finally {
     if ($services) {

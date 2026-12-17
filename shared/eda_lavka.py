@@ -5,7 +5,7 @@ import psycopg
 import uvicorn
 
 from eda_oauth import BearerGate, Settings
-from eda_users import local_owner
+from eda_mcp_roles import check_login
 
 PATH = '/lavka/mcp'
 SCOPE = 'eda:lavka'
@@ -16,16 +16,9 @@ def verified_owner(issuer, subject, email):
     # Never claim an invitation here. First sign in through Eda as the local owner.
     with psycopg.connect(os.environ['EDA_DATABASE_URL'], connect_timeout=5) as c:
         c.execute('SET TRANSACTION READ ONLY')
-        try:
-            owner = local_owner(c, allow_invited=True)
-        except PermissionError:
-            return None
-        match = c.execute("""
-            SELECT 1 FROM eda_invitations
-            WHERE profile_id=%s AND owner_link AND accepted_at IS NOT NULL AND revoked_at IS NULL
-              AND issuer=%s AND subject=%s AND email=%s
-        """, (owner, issuer, subject, email)).fetchone()
-        return owner if match else None
+        check_login(c, 'lavka')
+        return c.execute('SELECT eda_mcp_lavka_owner(%s,%s,%s)',
+                         (issuer, subject, email)).fetchone()[0]
 
 
 class OwnerLavka(BearerGate):
@@ -51,6 +44,9 @@ def owner_app():
 
 
 def main():
+    if os.getenv('EDA_MCP_SERVICE'):
+        with psycopg.connect(os.environ['EDA_DATABASE_URL'], connect_timeout=5) as c:
+            check_login(c, 'lavka')
     mode = os.environ.get('EDA_LAVKA_MODE')
     if mode == 'local':
         from yandex_lavka_mcp.server import run
