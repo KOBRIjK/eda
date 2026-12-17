@@ -114,7 +114,7 @@ class LoginTest(unittest.TestCase):
             'eda:access': 'Входить в Eda',
             'eda:data': 'изменять ваши запасы продуктов и сохранённые блюда',
             'eda:fatsecret': 'изменять данные в вашем аккаунте FatSecret',
-            'eda:lavka': 'Выбирать адрес, просматривать каталог Яндекс Лавки и менять корзину без оформления заказа',
+            'eda:lavka': 'Выбирать адрес, просматривать каталог Яндекс Лавки, менять корзину и видеть историю, состав и статус заказов',
         }.items():
             self.assertNotIn(scope, page.text)
             self.assertEqual(description in page.text, scope in self.params['scope'].split())

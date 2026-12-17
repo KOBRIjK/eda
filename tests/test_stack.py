@@ -110,6 +110,7 @@ async def smoke():
                 names = {t.name for t in (await session.list_tools()).tools}
                 assert required in names, (host, names)
                 if host == 'lavka':
+                    assert {'active_orders', 'order_history', 'get_order'} <= names
                     assert not names.intersection({'checkout_preview', 'confirm_order', 'set_payment_method', 'cancel_order'})
                 if host == 'fatsecret':
                     assert {'get_weights', 'update_weight'} <= names, (host, names)

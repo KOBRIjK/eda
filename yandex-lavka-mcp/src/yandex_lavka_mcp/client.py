@@ -883,3 +883,77 @@ class LavkaClient:
             "country": g.get("country"),
             "text": _pick(g, "text") or _pick(first, "full", "label", "title"),
         }
+
+    async def tracked_orders(self) -> list[dict[str, Any]]:
+        raw = await self._call("tracked_orders")
+        orders = raw.get("orders") if isinstance(raw, dict) else raw
+        orders = orders if isinstance(orders, list) else []
+        trimmed = []
+        for o in orders:
+            if not isinstance(o, dict):
+                continue
+            trimmed.append(
+                {
+                    "order_id": _pick(o, "orderId", "order_id", "id", "shortOrderId"),
+                    "status": _pick(o, "status", "state"),
+                    "eta_minutes": _pick(o, "eta", "etaMinutes"),
+                    "title": _pick(o, "title", "statusTitle"),
+                    "total": _to_amount(_pick(o, "totalPriceValue", "total", "totalPrice")),
+                    "items_count": _pick(o, "itemsCount", "totalItemsCount"),
+                    "created_at": _pick(o, "createdAt", "created_at", "date"),
+                }
+            )
+        return trimmed
+
+    @staticmethod
+    def _trim_order(order: dict[str, Any]) -> dict[str, Any]:
+        """The summary fields shared by the history list and one order's detail."""
+        info = _dig(order, "deliveryInfo") or order
+        calc = _dig(order, "calculation") or {}
+        return {
+            "order_id": _pick(info, "orderId", "id"),
+            "short_order_id": _pick(info, "shortOrderId"),
+            "status": _pick(info, "status"),
+            "is_canceled": bool(_pick(info, "isCanceled", default=False)),
+            "is_failed": bool(_pick(info, "isFailed", default=False)),
+            "date": _pick(info, "date"),
+            "created_at": _pick(info, "createdAt"),
+            "address": _pick(info, "address"),
+            "items_count": len(_dig(order, "positions") or []),
+            "total": _to_amount(_dig(calc, "finalCost")),
+            "products_price": _to_amount(order.get("productsPrice")),
+            "delivery_cost": _to_amount(_dig(calc, "deliveryCost")),
+            "discount": _to_amount(_dig(calc, "discount")),
+        }
+
+    async def order_history(self, limit: int = 20, last_order_id: str | None = None) -> list[dict[str, Any]]:
+        """Past orders, newest first; pass the last one's id to get the next page."""
+        params: dict[str, Any] = {"count": limit}
+        if last_order_id:
+            params["lastOrderId"] = last_order_id
+        data = await self._call("order_history", params=params)
+        return [self._trim_order(o) for o in _dig(data, "data", "orders") or [] if isinstance(o, dict)]
+
+    async def get_order(self, order_id: str) -> dict[str, Any]:
+        """One order in full: the summary plus its items."""
+        raw = await self._call("order_detail", path_params={"orderId": order_id})
+        data = _dig(raw, "data") or raw
+        data = data if isinstance(data, dict) else {}
+        items = [
+            {
+                "id": _pick(p, "id"),
+                "title": _clean_text(_pick(p, "title", "name")),
+                "quantity": _pick(p, "count", "quantity", default=1),
+                "price": _to_amount(_pick(p, "price")),
+                "total": _to_amount(_pick(p, "totalPrice")),
+                "type": _pick(p, "type"),
+            }
+            for p in _dig(data, "positions") or []
+            if isinstance(p, dict)
+        ]
+        return {
+            **self._trim_order(data),
+            "items": items,
+            "products_price_initial": _to_amount(data.get("productsPriceInitial")),
+            "currency": _dig(data, "calculation", "currencyCode"),
+        }

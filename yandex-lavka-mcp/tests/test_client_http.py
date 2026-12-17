@@ -321,6 +321,66 @@ async def test_get_product_by_share_link_returns_nutrition():
     assert product["nutrition"]["default_basis"] is None  # two tabs, no flag
 
 
+@respx.mock
+async def test_tracked_orders_status_and_eta():
+    _mock_homepage()
+    respx.get("https://lavka.yandex.ru/api/v1/providers/orders-tracking/v1/tracked-orders").mock(
+        return_value=httpx.Response(200, json={"orders": [
+            {"orderId": "ord-1", "status": "delivering", "etaMinutes": 12}
+        ]})
+    )
+    async with LavkaClient(_config()) as client:
+        orders = await client.tracked_orders()
+    assert len(orders) == 1
+    assert orders[0]["order_id"] == "ord-1"
+    assert orders[0]["status"] == "delivering"
+    assert orders[0]["eta_minutes"] == 12
+
+
+def _history_order(order_id: str, **extra) -> dict:
+    """Shaped like the live orders/v1/history responses (2026-10-05)."""
+    return {
+        "deliveryInfo": {"orderId": order_id, "shortOrderId": "123-456", "status": "closed", "isCanceled": False,
+                         "isFailed": False, "date": "2026-10-01", "createdAt": "2026-10-01T10:00:00+03:00",
+                         "address": "Тверская, 1"},
+        "calculation": {"finalCost": "1 423", "deliveryCost": "119", "discount": "120", "currencyCode": "RUB"},
+        "productsPrice": "1424",
+        "positions": [{"id": "p1", "title": "Огур\xadцы <notr>Из Лавки</notr>", "count": 2, "price": "239", "totalPrice": "478", "type": "product"}],
+        **extra,
+    }
+
+
+@respx.mock
+async def test_order_history_pages_and_trims():
+    _mock_homepage()
+    route = respx.get("https://lavka.yandex.ru/api/v1/orders/v1/history/list").mock(
+        return_value=httpx.Response(200, json={"data": {"orders": [_history_order("ord-1"), _history_order("ord-2")]}})
+    )
+    async with LavkaClient(_config()) as client:
+        orders = await client.order_history(limit=2, last_order_id="ord-0")
+    assert dict(route.calls.last.request.url.params) == {"count": "2", "lastOrderId": "ord-0"}
+    assert [o["order_id"] for o in orders] == ["ord-1", "ord-2"]
+    assert orders[0] == {
+        "order_id": "ord-1", "short_order_id": "123-456", "status": "closed", "is_canceled": False,
+        "is_failed": False, "date": "2026-10-01", "created_at": "2026-10-01T10:00:00+03:00",
+        "address": "Тверская, 1", "items_count": 1, "total": 1423.0, "products_price": 1424.0,
+        "delivery_cost": 119.0, "discount": 120.0,
+    }
+
+
+@respx.mock
+async def test_get_order_quotes_the_id_and_shares_the_summary():
+    _mock_homepage()
+    route = respx.get("https://lavka.yandex.ru/api/v1/orders/v1/history/ord%2F1").mock(
+        return_value=httpx.Response(200, json={"data": _history_order("ord/1", productsPriceInitial="1544")})
+    )
+    async with LavkaClient(_config()) as client:
+        order = await client.get_order("ord/1")
+    assert route.called  # the id is path-escaped, not spliced in raw
+    assert order["total"] == 1423.0 and order["currency"] == "RUB" and order["products_price_initial"] == 1544.0
+    assert order["items"] == [{"id": "p1", "title": "Огурцы Из Лавки", "quantity": 2, "price": 239.0, "total": 478.0, "type": "product"}]
+
+
 def test_base_body_has_no_is_supermarket():
     # Measured live: the flag changed nothing (depotType decides the store).
     from yandex_lavka_mcp.config import Config

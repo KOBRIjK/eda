@@ -1,4 +1,4 @@
-"""Lavka catalog and shared cart. Checkout happens manually in Lavka."""
+"""Lavka catalog, shared cart and read-only orders. Checkout happens manually in Lavka."""
 
 from __future__ import annotations
 
@@ -390,6 +390,55 @@ async def clear_cart() -> dict[str, Any]:
     try:
         cart = await _with_client(lambda c: c.clear_cart())
         return {"ok": True, "cart": cart}
+    except Exception as exc:  # noqa: BLE001
+        return _err(exc)
+
+
+# -- orders ----------------------------------------------------------------
+
+
+@mcp.tool()
+async def active_orders() -> dict[str, Any]:
+    """Currently tracked orders with status and ETA. Read-only.
+
+    Covers in-progress orders (Lavka's order-tracking feed); past orders are in
+    order_history.
+    """
+    try:
+        orders = await _with_client(lambda c: c.tracked_orders(), require_location=False)
+        return {"ok": True, "orders": orders}
+    except Exception as exc:  # noqa: BLE001
+        return _err(exc)
+
+
+@mcp.tool()
+async def order_history(limit: int = 20, last_order_id: str | None = None) -> dict[str, Any]:
+    """Get list of past orders. Read-only.
+
+    Use last_order_id from the last result for pagination (pass it as last_order_id
+    to fetch the next page). Returns order id, status, total, items count, date.
+    """
+    try:
+        orders = await _with_client(
+            lambda c: c.order_history(limit=limit, last_order_id=last_order_id),
+            require_location=False,
+        )
+        return {"ok": True, "orders": orders}
+    except Exception as exc:  # noqa: BLE001
+        return _err(exc)
+
+
+@mcp.tool()
+async def get_order(order_id: str) -> dict[str, Any]:
+    """Get full details of a specific order: items, totals, address, status. Read-only.
+
+    Pass an order_id from order_history or active_orders.
+    """
+    try:
+        order = await _with_client(
+            lambda c: c.get_order(order_id), require_location=False
+        )
+        return {"ok": True, "order": order}
     except Exception as exc:  # noqa: BLE001
         return _err(exc)
 

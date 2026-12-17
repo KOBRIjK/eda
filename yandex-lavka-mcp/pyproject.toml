@@ -1,7 +1,7 @@
 [project]
 name = "yandex-lavka-mcp"
 version = "0.1.6"
-description = "Unofficial MCP server for Yandex Lavka: browse products and manage the shared cart."
+description = "Unofficial MCP server for Yandex Lavka: browse products, manage the shared cart and view orders."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"

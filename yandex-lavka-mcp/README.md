@@ -36,6 +36,9 @@ This [MCP](https://modelcontextprotocol.io) server helps you browse Yandex Lavka
 | `add_to_cart` | Add an item. |
 | `update_cart_item` | Set exact quantity (0 removes). |
 | `clear_cart` | Empty the cart. |
+| `active_orders` | Track current orders and estimated delivery times. |
+| `order_history` | Browse past orders with pagination. |
+| `get_order` | View items, costs, delivery address and status. |
 **Multiple locations / cities.** Catalog, prices and cart are location-scoped.
 `use_address("Дача")` switches to a saved address; `set_delivery_address("Казань,
 улица Баумана, 1", flat="12")` works for any address in any city (it geocodes via
@@ -48,7 +51,7 @@ Lavka's own address search).
 - `endpoints.py` — every API path in one place (overridable from config, no code change).
 - `server.py` — the MCP tools the assistant sees.
 
-The API sits under `https://lavka.yandex.ru/api/v1/providers/*`. Requests need a CSRF token from
+The client uses the Lavka web API. Order history, details and tracking are read-only. Requests need a CSRF token from
 the homepage HTML plus `X-Lavka-Web-*` headers — the client handles this.
 
 ## Setup in Eda

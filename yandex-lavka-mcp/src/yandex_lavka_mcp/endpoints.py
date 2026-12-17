@@ -25,6 +25,10 @@ DEFAULT_ENDPOINTS: dict[str, dict[str, str]] = {
     "favorite_addresses": {"method": "POST", "path": "/api/v1/providers/address/v1/get-favorite-addresses"},
     "geo_suggest": {"method": "POST", "path": "/api/v1/providers/geo/v1/suggest"},
     "geo_geocode": {"method": "POST", "path": "/api/v1/providers/geo/v1/geocode"},
+    # Read-only orders
+    "tracked_orders": {"method": "GET", "path": "/api/v1/providers/orders-tracking/v1/tracked-orders"},
+    "order_history": {"method": "GET", "path": "/api/v1/orders/v1/history/list"},
+    "order_detail": {"method": "GET", "path": "/api/v1/orders/v1/history/{orderId}"},
 }
 
 
