@@ -13,7 +13,7 @@ import social
 from accounts import Accounts, add_user, binding, initial, random_id
 from eda_oauth import BearerGate, Settings
 from oauth import BROWSER, ISSUER, MAIN, LAVKA
-from server import create_app
+from server import PasswordAttempts, SESSION, create_app
 
 EMAIL = 'person@example.org'
 PASSWORD = random_id()
@@ -200,6 +200,42 @@ class LoginTest(unittest.TestCase):
         self.assertEqual(self.web.post('/login', data=dict(uid=uid, action='allow')).status_code, 400)
         self.assertEqual(self.post(uid, 'allow').status_code, 400)
         self.assertEqual(self.post(uid, 'password', email=EMAIL, password='wrong').status_code, 401)
+
+    def test_account_revokes_identity(self):
+        self.grant('password')
+        key = self.web.cookies.get(SESSION)
+        data = dict(revoke_session=key)
+        self.assertEqual(self.web.post('/session/end', data=data).status_code, 400)
+        self.assertIn('uid', self.web.get('/session/end').text)
+        self.web.cookies.clear()
+        for _ in range(2):
+            self.assertEqual(self.web.post('/session/end', headers=ORIGIN, data=data).status_code, 204)
+        self.web.cookies.set(SESSION, key)
+        self.begin()  # Even a saved copy must lead to the password form.
+
+    def test_password_limits(self):
+        uid = self.begin()
+        with patch.object(Accounts, 'authenticate', return_value=None) as verify:
+            for _ in range(6):
+                self.assertEqual(self.post(uid, 'password', email=EMAIL).status_code, 401)
+            blocked = self.post(self.begin(), 'password', email=' ' + EMAIL.upper())
+            self.assertEqual(blocked.status_code, 429)
+            self.assertEqual(verify.call_count, 6)
+            self.assertEqual(self.post(self.begin(), 'password', email='other@example.org').status_code, 401)
+
+    def test_limiter_windows(self):
+        attempts = PasswordAttempts()
+        for i in range(20):
+            self.assertTrue(attempts.reserve(0, str(i), str(i), '192.0.2.1'))
+        self.assertFalse(attempts.reserve(59, 'new', 'new', 'x, 192.0.2.1'))
+        self.assertTrue(attempts.reserve(59, 'new', 'new', '192.0.2.2'))
+        self.assertTrue(attempts.reserve(60, 'new', 'new', '192.0.2.1'))
+        attempts = PasswordAttempts()
+        for i in range(120):
+            self.assertTrue(attempts.reserve(0, str(i), str(i // 10), ''))
+            if i == 9:
+                self.assertFalse(attempts.reserve(0, 'next', '0', ''))
+        self.assertFalse(attempts.reserve(1, 'extra', 'extra', ''))
 
     def test_logout(self):
         self.grant('password')
