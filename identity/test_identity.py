@@ -80,6 +80,7 @@ class LoginTest(unittest.TestCase):
         self.assertEqual(page.headers['referrer-policy'], 'same-origin')
         self.assertIn('Яндекс ID', page.text)
         self.assertIn('Google', page.text)
+        self.assertIn('href="/account/request">Запросить доступ</a>', page.text)
         return csrf(page)
 
     def post(self, uid, action, **data):
