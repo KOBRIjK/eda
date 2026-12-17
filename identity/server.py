@@ -1,5 +1,6 @@
 import asyncio
 import os
+from ipaddress import ip_address
 import time
 from collections import deque
 from pathlib import Path
@@ -10,7 +11,7 @@ from jinja2 import Environment, FileSystemLoader
 from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.concurrency import run_in_threadpool
-from starlette.responses import HTMLResponse, RedirectResponse
+from starlette.responses import HTMLResponse, RedirectResponse, Response
 from starlette.routing import Route
 
 import social
@@ -25,13 +26,35 @@ def page(kind, **kwargs):
     return HTMLResponse(template.render(kind=kind, **kwargs))
 
 
+class PasswordAttempts:
+    """One worker. Reserve before awaiting the password check, bound memory by the global cap."""
+    def __init__(self):
+        self.recent = deque()
+
+    def reserve(self, now, email, ticket, forwarded):
+        while self.recent and self.recent[0][0] <= now - 60:
+            self.recent.popleft()
+        try:
+            ip = ip_address(forwarded.rsplit(',', 1)[-1].strip())
+        except ValueError:
+            ip = None
+        address = email.strip().lower()
+        if (len(self.recent) >= 120
+                or sum(a == address for _, a, _, _ in self.recent) >= 6
+                or sum(t == ticket for _, _, t, _ in self.recent) >= 10
+                or (ip and sum(i == ip for _, _, _, i in self.recent) >= 20)):
+            return False
+        self.recent.append((now, address, ticket, ip))
+        return True
+
+
 class Login:
     def __init__(self, issuer, env, transport):
         self.issuer = issuer
         self.providers = social.providers(env)
         self.transport = transport
         self.sessions = Temporary(1800)
-        self.attempts = deque()
+        self.attempts = PasswordAttempts()
         self.slots = asyncio.Semaphore(2)
 
     def signed_in(self, flow, user, response):
@@ -74,12 +97,10 @@ class Login:
             return RedirectResponse(url, 303)
         if action != 'password':
             return error()
-        now = time.monotonic()
-        while self.attempts and self.attempts[0] <= now - 60:
-            self.attempts.popleft()
-        if len(self.attempts) >= 30 or self.slots.locked():
-            return HTMLResponse('Слишком много попыток. Повторите через минуту.', 429)
-        self.attempts.append(now)
+        if self.slots.locked() or not self.attempts.reserve(
+                time.monotonic(), form.get('email', ''), ticket, request.headers.get('x-eda-client-ip', '')):
+            return HTMLResponse('Слишком много попыток. Повторите через минуту.', 429,
+                                headers={'Retry-After': '60'})
         async with self.slots:
             user = await run_in_threadpool(self.issuer.accounts.authenticate,
                                            form.get('email', ''), form.get('password', ''))
@@ -107,13 +128,23 @@ class Login:
         return self.signed_in(flow, user, RedirectResponse('/login', 303))
 
     async def logout(self, request):
+        if request.method == 'POST':
+            form = await request.form()
+            # Back-channel logout proves possession of the random session secret.
+            # Never use ambient browser cookies for this branch.
+            if 'revoke_session' in form:
+                key = form['revoke_session']
+                if len(form.multi_items()) != 1 or len(key) != 43 or not key.isascii():
+                    return error()
+                self.sessions.get(key, consume=True)
+                return Response(status_code=204)
         sid = request.cookies.get(SESSION)
         session = self.sessions.get(sid)
         if not session:
             return page('done')
         if request.method == 'GET':
             return page('logout', csrf=session[1])
-        if (await request.form()).get('uid') != session[1]:
+        if form.get('uid') != session[1]:
             return error()
         self.sessions.get(sid, consume=True)
         self.issuer.flows.get(request.cookies.get(FLOW_COOKIE), consume=True)
