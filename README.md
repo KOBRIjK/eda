@@ -104,7 +104,10 @@ PostgreSQL хранит роли на уровне кластера. При во
 Кабинет отзывает короткий сеанс через POST `/session/end` с подтверждением владения сеансом.
 
 Профиль Compose `identity` запускает Python-сервис на Starlette и MCP SDK.
-Он добавляет на `eda.ibiskander.ru` вход по паролю, через Яндекс ID
+Для сборки и запуска нужны [шаблоны eda-web](https://github.com/KOBRIjK/eda-web/tree/main/website/frontend/templates/identity).
+Разместите eda-web рядом с Eda или задайте `EDA_WEB_DIR` как абсолютный путь к корню eda-web.
+Compose подключает только каталог шаблонов входа для чтения. Запускать сайт для входа через MCP не требуется.
+Сервис добавляет на `eda.ibiskander.ru` вход по паролю, через Яндекс ID
 и Google. См. [подготовку ключей, аккаунтов и приложений](identity/README.md).
 Начинайте вход со страницы [кабинета](https://eda.ibiskander.ru/account).
 Формы входа и выхода используют `Referrer-Policy: same-origin`, чтобы браузер

@@ -27,6 +27,8 @@ services:
     build:
       context: .
       dockerfile: docker/identity.Dockerfile
+      additional_contexts:
+        identity_ui: &identity_ui ${EDA_WEB_DIR:-../eda-web}/website/frontend/templates/identity
     init: true
     restart: unless-stopped
     read_only: true
@@ -34,6 +36,12 @@ services:
     security_opt: [no-new-privileges:true]
     ports: ['127.0.0.1:8006:8006']
     volumes:
+      - type: bind
+        source: *identity_ui
+        target: /ui/website/frontend/templates/identity
+        read_only: true
+        bind:
+          create_host_path: false
       - type: bind
         source: ${EDA_IDENTITY_DIR:-./identity-private}
         target: /private
