@@ -10,10 +10,11 @@ from uuid import uuid4
 
 import psycopg
 from eda_users import bind_service, has_users, storage_connection
+from meals.nutrition import Label, MealNutrition, Unmeasured, portion, resolve
 from psycopg import sql
 from psycopg.types.json import Jsonb
 from mcp.server.fastmcp import FastMCP
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 DATABASE_URL = os.environ.get('EDA_DATABASE_URL', '')
 SCHEMA = os.environ.get('MEALS_SCHEMA', 'public')
@@ -22,7 +23,10 @@ mcp = FastMCP('meals', host=os.environ.get('MCP_HOST', '127.0.0.1'),
               instructions='''Постоянное хранилище блюд и граммовок между чатами.
 Перед ответами о сохранённых блюдах читай list_meals/get_meal, не полагайся на контекст.
 Сохраняй согласованные блюда через save_meals. Неизвестные граммовки — null, не угадывай.
-Рецепт сохраняй в recipe, известные КБЖУ на порцию — в nutrition. Не подставляй итоги дня.
+Рецепт сохраняй в recipe. КБЖУ порции рассчитываются по ингредиентам.
+Для нового продукта передай ingredients[].nutrition с базой, источником и всеми четырьмя значениями.
+Для мл и штук укажи unit и quantity в nutrition. Не приравнивай миллилитры или штуки к граммам.
+Отмечай справочные оценки estimated=true. Не подставляй итоги дня.
 Статус planned (в плане), cooked (приготовлено) или eaten (съедено) меняй по просьбе пользователя.
 Дата и приём пищи необязательны; дата только YYYY-MM-DD по часовому поясу пользователя.
 Для изменения нужны meal_id и актуальная expected_revision. Передавай полное блюдо.
@@ -35,32 +39,13 @@ class Ingredient(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     grams: str | None = Field(default=None, description='Граммы числом строкой; null если неизвестны')
     note: str = Field(default='', max_length=1000, description='Например: сырой или готовый продукт')
-
-
-class MealNutrition(BaseModel):
-    calories_kcal: str | None = None
-    protein_g: str | None = None
-    fat_g: str | None = None
-    carbs_g: str | None = None
-    source: str = Field(default='', max_length=2000, description='Источник КБЖУ на порцию')
-
-    @field_validator('calories_kcal', 'protein_g', 'fat_g', 'carbs_g')
-    @classmethod
-    def amount(cls, value):
-        if value is None:
-            return None
-        try:
-            number = Decimal(value)
-        except InvalidOperation:
-            raise ValueError('Некорректное значение КБЖУ') from None
-        if not number.is_finite() or not 0 <= number <= 10**9 or number.as_tuple().exponent < -6:
-            raise ValueError('КБЖУ от 0 до 1 млрд, не более 6 знаков после запятой')
-        return format(number, 'f') if number else '0'
+    nutrition: Label | Unmeasured | None = Field(default=None, description='КБЖУ ингредиента на указанную базу')
 
     @model_validator(mode='after')
-    def check_values(self):
-        if all(v is None for v in (self.calories_kcal, self.protein_g, self.fat_g, self.carbs_g)):
-            raise ValueError('Укажите хотя бы один показатель КБЖУ')
+    def check_unit(self):
+        if self.grams is not None and self.nutrition is not None:
+            if not isinstance(self.nutrition, Label) or self.nutrition.unit != 'g':
+                raise ValueError('При известной массе нужны КБЖУ в граммах')
         return self
 
 
@@ -69,7 +54,7 @@ class MealDetails(BaseModel):
         default=None, description='В плане, приготовлено или съедено. По умолчанию статус сохраняется')
     recipe: str | None = Field(default=None, max_length=8000, description='Приготовление по шагам')
     nutrition: MealNutrition | None = Field(
-        default=None, description='КБЖУ на одну порцию блюда, неизвестные показатели — null')
+        default=None, description='Для старых записей без раскладки. Расчёт из ингредиентов имеет приоритет')
 
     def payload(self):
         # Keep pre-card fingerprints and preserve omitted details on replacements.
@@ -144,6 +129,7 @@ def ensure_meal_details(c):
             CHECK (status IN ('planned', 'cooked', 'eaten')),
         ADD COLUMN IF NOT EXISTS recipe TEXT NOT NULL DEFAULT '',
         ADD COLUMN IF NOT EXISTS nutrition JSONB""")
+    c.execute('ALTER TABLE meal_ingredients ADD COLUMN IF NOT EXISTS nutrition JSONB')
 
 
 def read_meal(c, meal_id):
@@ -154,9 +140,13 @@ def read_meal(c, meal_id):
     row['grams'] = None if row['grams'] is None else str(row['grams'])
     row['date'] = row['date'].isoformat() if row['date'] else None
     row['updated_at'] = row['updated_at'].isoformat()
-    row['ingredients'] = c.execute('SELECT name, grams, note FROM meal_ingredients WHERE meal_id=%s ORDER BY position', (meal_id,)).fetchall()
+    # Older profile schemas can still serve cards until enable-data runs.
+    row['ingredients'] = c.execute("""SELECT name, grams, note, to_jsonb(i)->'nutrition' AS nutrition
+        FROM meal_ingredients i WHERE meal_id=%s ORDER BY position""", (meal_id,)).fetchall()
     for item in row['ingredients']:
         item['grams'] = None if item['grams'] is None else str(item['grams'])
+        if item['nutrition'] is None:
+            item.pop('nutrition')
     return row
 
 
@@ -188,7 +178,7 @@ def list_meals(query: str = '', date_filter: str | None = None, limit: int = 100
 
 @mcp.tool()
 def save_meals(items: list[Meal], operation_key: str) -> dict:
-    """Сохранить блюда атомарно. Для замены нужны meal_id, expected_revision и полный состав. Пропущенные status, recipe и nutrition сохраняются. Указывай КБЖУ только на порцию. Статус не списывает запасы и не меняет дневник."""
+    """Сохранить блюда атомарно. Для замены нужны meal_id, expected_revision и полный состав. КБЖУ порции считаются из ingredients[].nutrition и граммовок. Укажи источник и базу каждого нового продукта. Пропущенные status и recipe сохраняются. Запасы и дневник не меняются."""
     if not 1 <= len(items) <= 100:
         raise ValueError('Нужны 1–100 блюд')
     payload = []
@@ -209,6 +199,9 @@ def save_meals(items: list[Meal], operation_key: str) -> dict:
         data['grams'] = grams(item.grams)
         for ingredient in data['ingredients']:
             ingredient['grams'] = grams(ingredient['grams'])
+            if ingredient['nutrition'] is None:
+                # Preserve the fingerprint of clients that predate ingredient labels.
+                ingredient.pop('nutrition')
         payload.append(data)
     return _save(payload, operation_key)
 
@@ -221,7 +214,7 @@ def update_meal_card(meal_id: str, expected_revision: int, details: MealDetails,
     return _save([dict(fields, meal_id=meal_id, expected_revision=expected_revision)], operation_key)
 
 
-def _save(payload, operation_key):
+def transaction(payload, operation_key, apply):
     if not operation_key.strip() or len(operation_key) > 300:
         raise ValueError('Нужен непустой operation_key до 300 символов')
     fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -231,9 +224,35 @@ def _save(payload, operation_key):
             if previous['fingerprint'] != fingerprint:
                 raise ValueError('operation_key уже использован с другими данными')
             return {**previous['result'], 'already_applied': True}
-        result = {'items': [], 'operation_key': operation_key, 'already_applied': False}
+        result = dict(apply(c), operation_key=operation_key, already_applied=False)
+        c.execute('INSERT INTO meal_operations(key,fingerprint,result) VALUES(%s,%s,%s)', (operation_key, fingerprint, Jsonb(result)))
+        return result
+
+
+def _save(payload, operation_key):
+    def apply(c):
+        items = []
+        labels_ready = c.execute("""SELECT EXISTS (SELECT 1 FROM pg_attribute
+            WHERE attrelid='meal_ingredients'::regclass AND attname='nutrition' AND NOT attisdropped) AS ok""").fetchone()['ok']
         for data in payload:
             meal_id = data['meal_id'] or str(uuid4())
+            if 'ingredients' not in data and 'nutrition' in data:
+                old = read_meal(c, meal_id)
+                if (old.get('nutrition') or {}).get('method') == 'ingredients':
+                    raise ValueError('КБЖУ рассчитаны автоматически. Измените состав блюда.')
+            if 'ingredients' in data and labels_ready:
+                resolve(c, data['ingredients'], data['meal_id'])
+                total = portion(data['ingredients'])
+                if total is not None:
+                    data['nutrition'] = total
+                elif any('nutrition' in i for i in data['ingredients']):
+                    data['nutrition'] = None
+                elif data['meal_id'] is not None:
+                    old = read_meal(c, meal_id)
+                    if (old.get('nutrition') or {}).get('method') == 'ingredients':
+                        data['nutrition'] = None
+                    elif old['ingredients'] != data['ingredients'] and 'nutrition' not in data:
+                        data['nutrition'] = None
             columns = [k for k in ('name', 'grams', 'date', 'meal', 'note', 'status', 'recipe', 'nutrition')
                        if k in data]
             values = [Jsonb(data[k]) if k == 'nutrition' and data[k] is not None else data[k] for k in columns]
@@ -251,10 +270,15 @@ def _save(payload, operation_key):
                 if 'ingredients' in data:
                     c.execute('DELETE FROM meal_ingredients WHERE meal_id=%s', (meal_id,))
             for position, ingredient in enumerate(data.get('ingredients', [])):
-                c.execute('INSERT INTO meal_ingredients(meal_id,position,name,grams,note) VALUES(%s,%s,%s,%s,%s)', (meal_id, position, ingredient['name'], ingredient['grams'], ingredient['note']))
-            result['items'].append(read_meal(c, meal_id))
-        c.execute('INSERT INTO meal_operations(key,fingerprint,result) VALUES(%s,%s,%s)', (operation_key, fingerprint, Jsonb(result)))
-        return result
+                values = (meal_id, position, ingredient['name'], ingredient['grams'], ingredient['note'])
+                if 'nutrition' in ingredient:
+                    c.execute('''INSERT INTO meal_ingredients(meal_id,position,name,grams,note,nutrition)
+                                 VALUES(%s,%s,%s,%s,%s,%s)''', (*values, Jsonb(ingredient['nutrition'])))
+                else:
+                    c.execute('INSERT INTO meal_ingredients(meal_id,position,name,grams,note) VALUES(%s,%s,%s,%s,%s)', values)
+            items.append(read_meal(c, meal_id))
+        return {'items': items}
+    return transaction(payload, operation_key, apply)
 
 
 if __name__ == '__main__':
