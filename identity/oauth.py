@@ -166,13 +166,13 @@ class Grant:
 
     async def exchange_authorization_code(self, client, authorization_code):
         code = authorization_code
-        if not self.server.codes.get(code.code, consume=True):
+        flow = self.server.codes.get(code.code, consume=True)
+        if not flow:
             raise TokenError('invalid_grant')
-        user = self.server.accounts.users[code.subject]
         now = int(time.time())
         scope = ' '.join(code.scopes)
         claims = dict(iss=ISSUER, aud=code.resource, sub=code.subject, client_id=client.client_id,
-                      scope=scope, email=user['email'], email_verified=user['verifiedByAdmin'],
+                      scope=scope, email=flow['email'], email_verified=True,
                       iat=now, exp=now + 600, jti=random_id())
         token = jwt.encode(claims, self.server.key, algorithm='RS256',
                            headers={'typ': 'at+jwt', 'kid': self.server.kid})

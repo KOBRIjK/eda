@@ -55,12 +55,45 @@ unset password
 
 | Приложение | Точный адрес возврата | Разрешение | Параметры Compose |
 | --- | --- | --- | --- |
-| [Яндекс ID](https://oauth.yandex.ru/) для авторизации на сайте | https://eda.ibiskander.ru/login/yandex | login:info | EDA_YANDEX_CLIENT_ID, EDA_YANDEX_CLIENT_SECRET |
-| [Google Auth Platform](https://console.cloud.google.com/auth/clients) Web application | https://eda.ibiskander.ru/login/google | openid | EDA_GOOGLE_CLIENT_ID, EDA_GOOGLE_CLIENT_SECRET |
+| [Яндекс ID](https://oauth.yandex.ru/) для авторизации на сайте | https://eda.ibiskander.ru/login/yandex | login:info login:email | EDA_YANDEX_CLIENT_ID, EDA_YANDEX_CLIENT_SECRET |
+| [Google Auth Platform](https://console.cloud.google.com/auth/clients) Web application | https://eda.ibiskander.ru/login/google | openid email | EDA_GOOGLE_CLIENT_ID, EDA_GOOGLE_CLIENT_SECRET |
 
 Задайте параметры каждой пары вместе в закрытом окружении. Для тестового приложения Google
 добавьте разрешённых тестовых пользователей. Не отправляйте секреты в чат или Git.
-При первом входе непривязанный пользователь увидит код привязки без доступа к Eda.
+### Автоматический вход приглашённых
+
+Включите право «Адрес электронной почты» в приложении Яндекс ID и проверьте доступность
+Google для приглашённых. Для работающей установки с настроенным кабинетом задайте
+`EDA_IDENTITY_PASSWORD` в закрытом окружении Compose. Используйте отдельный случайный
+пароль длиной от 32 символов. Из корня Eda выполните по очереди, останавливаясь при ошибке.
+Проверьте наличие непустой копии перед изменением базы.
+
+```sh
+docker compose build pantry identity
+docker compose run --rm --no-deps backup
+docker compose run --rm --no-deps access-admin enable-social
+docker compose up -d --no-deps identity
+```
+
+Команда создаёт роль `eda_identity` с правом вызова функции проверки приглашения.
+Повторный запуск сохраняет пароль. В другом кластере восстановите роль отдельно от дампа.
+Без переменной остаются только вход по паролю и ранее настроенные привязки.
+
+Одобрите заявку в разделе «Доступ». В течение 7 дней участник входит с основной почтой
+из приглашения и разрешает доступ. Поддерживаются подтверждённые Gmail и Google Workspace
+с совпадающим доменом hd, а также основной адрес из списка Яндекса на yandex.ru, ya.ru,
+yandex.com, yandex.by или yandex.kz. Сторонние ящики, псевдонимы и дополнительные адреса
+не используются для подбора приглашения. См. [проверки Google](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)
+и [ответ Яндекс ID](https://yandex.ru/dev/id/doc/ru/user-information).
+
+При первом допуске PostgreSQL закрепляет приглашение за идентификатором провайдера,
+защищённым HMAC. Сохраняйте ключ привязки при обновлениях. Дальнейшие входы требуют
+тот же аккаунт и адрес. Владелец, уже занятые адреса и профили из config.json
+не привязываются автоматически. Отзыв и приостановка продолжают действовать.
+
+### Ручная привязка существующего профиля
+
+Если автоматический вход недоступен, код привязки находится под подсказкой для входа.
 Проверьте личность пользователя через уже доверенный канал. Не принимайте код от посторонних.
 Вызовите `identity_admin bind person@example.org google КОД` или аналогично с `yandex`.
 Примените новый файл по процедуре выше. Повторный вход даст тот же subject, что и пароль.

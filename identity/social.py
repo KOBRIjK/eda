@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import hmac
+import re
 import time
 from urllib.parse import urlencode
 
@@ -36,10 +37,32 @@ def callback(name):
     return ISSUER + '/login/' + name
 
 
-def start(name, client):
+def trusted_email(name, profile):
+    """An external mailbox attached to a provider may have changed owners."""
+    value = profile.get('email' if name == 'google' else 'default_email')
+    if not isinstance(value, str) or not value.isascii() or len(value) > 254:
+        return None
+    email = value.lower()
+    if not re.fullmatch(r"[a-z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}", email):
+        return None
+    domain = email.split('@')[1]
+    if name == 'google':
+        hosted = profile.get('hd')
+        if profile.get('email_verified') is True and (
+                domain == 'gmail.com' or (isinstance(hosted, str) and hosted.lower() == domain)):
+            return email
+    elif name == 'yandex' and domain in ('yandex.ru', 'ya.ru', 'yandex.com', 'yandex.by', 'yandex.kz'):
+        emails = profile.get('emails')
+        if isinstance(emails, list) and value in emails:
+            return email
+
+
+def start(name, client, *, request_email=False):
     flow = dict(name=name, state=random_id(), nonce=random_id(), verifier=random_id(),
                 expires=time.monotonic() + 300)
     authorize, _, scope = ENDPOINTS[name]
+    if request_email:
+        scope += ' email' if name == 'google' else ' login:email'
     params = dict(client_id=client, redirect_uri=callback(name), response_type='code',
                   scope=scope, state=flow['state'], code_challenge_method='S256',
                   code_challenge=challenge(flow['verifier']))
@@ -79,4 +102,4 @@ async def identify(flow, code, credentials, transport=None):
             subject = profile['id']
         if not isinstance(subject, str) or not subject:
             raise ValueError('Missing subject')
-        return subject
+        return subject, trusted_email(name, claims if name == 'google' else profile)

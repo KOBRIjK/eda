@@ -7,6 +7,7 @@ from pathlib import Path
 
 import httpx
 import jwt
+import psycopg
 from jinja2 import Environment, FileSystemLoader
 from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -53,15 +54,16 @@ class Login:
         self.issuer = issuer
         self.providers = social.providers(env)
         self.transport = transport
+        self.identity_password = env.get('EDA_IDENTITY_PASSWORD')
         self.sessions = Temporary(1800)
         self.attempts = PasswordAttempts()
         self.slots = asyncio.Semaphore(2)
 
     def signed_in(self, flow, user, response):
-        flow['subject'] = user['id']
+        flow['subject'], flow['email'] = user['id'], user['email']
         flow['csrf'] = random_id()
         flow.pop('social', None)
-        sid = self.sessions.put((user['id'], random_id()))
+        sid = self.sessions.put((user['id'], random_id(), user['email']))
         response.set_cookie(SESSION, sid, max_age=1800, secure=True, httponly=True, samesite='lax')
         return response
 
@@ -74,8 +76,8 @@ class Login:
         session = self.sessions.get(sid)
         if request.method == 'GET':
             if session:
-                flow['subject'] = session[0]
-                return page('consent', flow=flow, email=self.issuer.accounts.users[session[0]]['email'])
+                flow['subject'], flow['email'] = session[0], session[2]
+                return page('consent', flow=flow, email=session[2])
             return page('login', flow=flow, providers=self.providers)
 
         form = await request.form()
@@ -83,17 +85,19 @@ class Login:
             return error()
         action = form.get('action')
         if action in ('cancel', 'allow'):
-            if action == 'allow' and (not session or flow.get('subject') != session[0]):
+            if action == 'allow' and (not session or (flow.get('subject'), flow.get('email')) != (session[0], session[2])):
                 return error()
             self.issuer.flows.get(ticket, consume=True)
             return self.issuer.finish(flow, action == 'allow')
         if action == 'switch':
             self.sessions.get(sid, consume=True)
             flow.pop('subject', None)
+            flow.pop('email', None)
             flow['csrf'] = random_id()
             return RedirectResponse('/login', 303)
         if action in self.providers:
-            flow['social'], url = social.start(action, self.providers[action][0])
+            flow['social'], url = social.start(
+                action, self.providers[action][0], request_email=bool(self.identity_password))
             return RedirectResponse(url, 303)
         if action != 'password':
             return error()
@@ -120,11 +124,17 @@ class Login:
                 or time.monotonic() >= pending['expires']):
             return error()
         del flow['social']
-        subject = await social.identify(pending, q['code'], self.providers[provider], self.transport)
+        subject, email = await social.identify(pending, q['code'], self.providers[provider], self.transport)
         code = binding(self.issuer.accounts.config, provider, subject)
         user = self.issuer.accounts.links.get(code)
         if not user:
-            return page('unbound', code=code)
+            try:
+                user = await run_in_threadpool(self.issuer.accounts.invited, provider, subject,
+                                               email, ISSUER, self.identity_password)
+            except psycopg.Error:
+                return HTMLResponse('Вход временно недоступен. Попробуйте позже.', 503)
+            if not user:
+                return page('unbound', code=code)
         return self.signed_in(flow, user, RedirectResponse('/login', 303))
 
     async def logout(self, request):

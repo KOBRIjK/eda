@@ -97,6 +97,40 @@ def setup(c, password, role=ROLE):
     """).format(s=schema, login=login, verifier=sql.Literal(verifier)))
 
 
+def enable_social(c, password, role='eda_identity'):
+    """Only the issuer may check an invitation. Actual admission stays in eda_admit."""
+    if len(password) < 32:
+        raise ValueError('Dedicated password required')
+    schema = sql.Identifier(c.execute('SELECT current_schema()').fetchone()[0])
+    login = sql.Identifier(role)
+    existing = access_role(c, role)
+    installed = c.execute("""SELECT to_regprocedure(
+        format('%I.eda_social_allowed(text,text,text)', current_schema()))""").fetchone()[0]
+    if not installed and existing is None:
+        verifier = c.pgconn.encrypt_password(password.encode(), role.encode(), b'scram-sha-256').decode()
+        c.execute(sql.SQL("""CREATE ROLE {} LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE
+            NOREPLICATION NOBYPASSRLS PASSWORD {}""").format(login, sql.Literal(verifier)))
+    elif not installed or existing != (True,):
+        raise RuntimeError('Unexpected identity login')
+    c.execute(sql.SQL("""
+        CREATE OR REPLACE FUNCTION {s}.eda_social_allowed(provider text, address text, candidate text)
+            RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
+            SET search_path = pg_catalog, pg_temp AS $body$
+            SELECT EXISTS (
+                SELECT 1 FROM {s}.eda_invitations i
+                WHERE i.issuer=provider AND i.email=address AND NOT i.owner_link
+                    AND i.revoked_at IS NULL AND (
+                        (i.subject IS NULL AND i.expires_at>now()) OR i.subject=candidate)
+                    AND NOT EXISTS (SELECT 1 FROM {s}.users u WHERE u.id=i.profile_id
+                                    AND (NOT u.is_active OR u.local_owner OR u.is_admin))
+            )
+        $body$;
+        REVOKE ALL ON FUNCTION {s}.eda_social_allowed(text,text,text) FROM PUBLIC;
+        GRANT USAGE ON SCHEMA {s} TO {login};
+        GRANT EXECUTE ON FUNCTION {s}.eda_social_allowed(text,text,text) TO {login}
+    """).format(s=schema, login=login))
+
+
 def enable_data(c, role=ROLE):
     """Explicit upgrade of a stage-3 installation. Leave all existing invitations intact."""
     from meals.server import ensure_meal_details
@@ -192,6 +226,9 @@ def main():
             if action == 'setup':
                 setup(c, os.environ['EDA_ACCESS_PASSWORD'])
                 result = 'ready'
+            elif action == 'enable-social':
+                enable_social(c, os.environ['EDA_IDENTITY_PASSWORD'])
+                result = 'Social login ready'
             elif action == 'enable-account':
                 try:
                     from website.backend.schema import enable_account
