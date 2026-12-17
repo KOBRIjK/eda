@@ -8,11 +8,15 @@ class LavkaError(Exception):
 
 
 class LavkaConfigError(LavkaError):
-    """Missing or invalid configuration (no cookies, no location)."""
+    """Missing or invalid client configuration."""
 
 
 class LavkaAuthError(LavkaError):
     """Session expired or unauthorized (401/403). Re-capture cookies."""
+
+
+class LavkaLocationError(LavkaError):
+    """Missing or unresolved delivery location."""
 
 
 class LavkaApiError(LavkaError):
@@ -21,3 +25,15 @@ class LavkaApiError(LavkaError):
     def __init__(self, message: str, *, status: int | None = None) -> None:
         super().__init__(message)
         self.status = status
+
+
+class LavkaRedirectError(LavkaApiError):
+    """A session request returned a redirect."""
+
+
+class LavkaCaptchaError(LavkaApiError):
+    """Manual verification required."""
+
+
+class LavkaCatalogError(LavkaApiError):
+    """Unknown category, group or subcategory."""

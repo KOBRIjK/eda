@@ -1,12 +1,13 @@
-"""Central registry of Lavka internal-API endpoints.
-
-"""
+"""Only the built-in HTTPS origin and catalog, cart and read-only order routes are allowed."""
 
 from __future__ import annotations
 
 from typing import Any
 
-DEFAULT_BASE_URL = "https://lavka.yandex.ru"
+from .errors import LavkaConfigError
+
+LAVKA_HOST = "lavka.yandex.ru"
+DEFAULT_BASE_URL = f"https://{LAVKA_HOST}"
 
 DEFAULT_ENDPOINTS: dict[str, dict[str, str]] = {
     # Catalog / search  — CONFIRMED
@@ -33,12 +34,18 @@ DEFAULT_ENDPOINTS: dict[str, dict[str, str]] = {
 
 
 def resolve_base_url(config_base_url: str | None) -> str:
-    return (config_base_url or DEFAULT_BASE_URL).rstrip("/")
+    if config_base_url not in (None, "", DEFAULT_BASE_URL, DEFAULT_BASE_URL + "/"):
+        raise LavkaConfigError("Unsupported Lavka origin.")
+    return DEFAULT_BASE_URL
 
 
 def resolve_endpoint(name: str, overrides: dict[str, Any] | None) -> dict[str, str]:
-    """Return the endpoint spec for ``name``, applying config overrides."""
-    spec = dict(DEFAULT_ENDPOINTS[name])
+    """Accept legacy settings only when they agree with the built-in route."""
+    spec = DEFAULT_ENDPOINTS.get(name)
+    if spec is None:
+        raise LavkaConfigError("Unknown Lavka route.")
     if overrides and name in overrides:
-        spec.update(overrides[name])
-    return spec
+        override = overrides[name]
+        if not isinstance(override, dict) or not override.items() <= spec.items():
+            raise LavkaConfigError("Unsupported Lavka route override.")
+    return spec.copy()
