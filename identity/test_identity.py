@@ -39,6 +39,7 @@ class LoginTest(unittest.TestCase):
         for name in ('google', 'yandex'):
             cls.user[name] = binding(cls.config, name, '123')
         cls.config['clients'].append(dict(id=CLIENT, redirects=[CALLBACK]))
+        cls.config['clients'].append(dict(id='eda-chatgpt', redirects=[CALLBACK]))
         cls.google = initial()['key']
 
     def external(self, req):
@@ -108,7 +109,7 @@ class LoginTest(unittest.TestCase):
             self.assertIn('Личный кабинет Eda', page.text)
             self.assertNotIn(BROWSER, page.text)
         else:
-            self.assertIn(CLIENT, page.text)
+            self.assertIn(self.params['client_id'], page.text)
         for scope, description in {
             'eda:access': 'Входить в Eda',
             'eda:data': 'изменять ваши запасы продуктов и сохранённые блюда',
@@ -182,6 +183,14 @@ class LoginTest(unittest.TestCase):
 
     def test_mcp(self):
         self.params.update(client_id=CLIENT, redirect_uri=CALLBACK, scope='eda:access eda:data eda:fatsecret')
+        self.verify_flow('password')
+
+    def test_chatgpt_only_pantry_and_meals(self):
+        self.params.update(client_id='eda-chatgpt', redirect_uri=CALLBACK)
+        for changes in (dict(scope='eda:access eda:data eda:fatsecret'),
+                        dict(resource=LAVKA, scope='eda:lavka'),
+                        dict(redirect_uri=CALLBACK + '/other')):
+            self.assertEqual(self.web.get('/auth', params={**self.params, **changes}).status_code, 400)
         self.verify_flow('password')
 
     def test_discovery(self):
