@@ -99,9 +99,12 @@ def setup(c, password, role=ROLE):
 
 def enable_data(c, role=ROLE):
     """Explicit upgrade of a stage-3 installation. Leave all existing invitations intact."""
+    from meals.server import ensure_meal_details
+
     if access_role(c, role) != (True,):
         raise RuntimeError('Expected the restricted access login')
     local_owner(c, allow_invited=True)
+    ensure_meal_details(c)
     schema = sql.Identifier(c.execute('SELECT current_schema()').fetchone()[0])
     login = sql.Identifier(role)
     c.execute(sql.SQL("""
@@ -145,7 +148,8 @@ def enable_data(c, role=ROLE):
             {s}.meals, {s}.meal_ingredients, {s}.meal_operations TO {login};
         GRANT UPDATE (quantity, nutrition, revision, updated_at) ON {s}.stock TO {login};
         GRANT UPDATE (result) ON {s}.operations TO {login};
-        GRANT UPDATE (name, grams, date, meal, note, revision, updated_at) ON {s}.meals TO {login};
+        GRANT UPDATE (name, grams, date, meal, note, status, recipe, nutrition, revision, updated_at)
+            ON {s}.meals TO {login};
         GRANT DELETE ON {s}.meal_ingredients TO {login}
     """).format(s=schema, login=login))
 

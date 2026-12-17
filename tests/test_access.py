@@ -261,10 +261,13 @@ def test_authenticated_pantry_and_meals(access, monkeypatch):
         assert float(nutrition['portion_nutrition']['calories_kcal']) == 15
         await call(b, 'get_meal', fail=True, meal_id=meal_id)
         update = dict(name='Updated', meal_id=meal_id, expected_revision=1,
+                      status='cooked', recipe='Mix', nutrition={'protein_g': '7.5'},
                       ingredients=[{'name': 'new'}])
         await call(b, 'save_meals', fail=True, items=[update], operation_key='edit')
         await call(a, 'save_meals', items=[update], operation_key='edit')
-        assert (await call(a, 'get_meal', meal_id=meal_id))['revision'] == 2
+        card = await call(a, 'get_meal', meal_id=meal_id)
+        assert card['revision'] == 2 and card['status'] == 'cooked'
+        assert card['recipe'] == 'Mix' and card['nutrition']['protein_g'] == '7.5'
         assert (await call(b, 'list_meals'))['items'][0]['name'] == 'B'
         d.manage('revoke')
         await rpc(a, 'tools/list', status=403)

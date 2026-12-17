@@ -92,3 +92,56 @@ def test_database_errors_redacted(service):
         assert 'secret' not in str(error.value)
     finally:
         service.DATABASE_URL = os.environ['EDA_DATABASE_URL']
+
+
+def test_upgrade_preserves_old_meal_and_operation(service):
+    s = service
+    with s.connect(True) as c:
+        c.execute('ALTER TABLE meals DROP COLUMN status, DROP COLUMN recipe, DROP COLUMN nutrition')
+    original = s.Meal(name='Суп', grams='350', note='Варить 15 минут.',
+                      ingredients=[s.Ingredient(name='Рис', grams='25')])
+    old = s.save_meals([original], 'legacy')['items'][0]
+    assert 'status' not in old
+    s.initialize()
+    s.initialize()
+    assert s.get_meal(old['id']) == dict(old, status='planned', recipe='', nutrition=None)
+    replay = s.save_meals([original], 'legacy')
+    assert replay['already_applied'] and replay['items'] == [old]
+
+
+def test_meal_card_edits_and_replay(service):
+    s = service
+    meal = s.Meal(name='Каша', date='2026-12-17', meal='Завтрак', grams='320', note='Заметка',
+                  ingredients=[s.Ingredient(name='Вода'), s.Ingredient(name='Овёс', grams='55')],
+                  recipe='Добавить воду.\nВарить.', nutrition=dict(calories_kcal='200', fat_g='0'))
+    first = s.save_meals([meal], 'new')['items'][0]
+    mid = first['id']
+    assert first['nutrition']['fat_g'] == '0' and first['nutrition']['carbs_g'] is None
+    assert first['status'] == 'planned'
+    cooked = s.MealDetails(status='cooked')
+    eaten = s.MealDetails(status='eaten')
+    edited = s.update_meal_card(mid, 1, cooked, 'cook')['items'][0]
+    assert edited == dict(first, status='cooked', revision=2, updated_at=edited['updated_at'])
+    assert s.update_meal_card(mid, 1, cooked, 'cook')['already_applied']
+    with pytest.raises(ValueError, match='operation_key'):
+        s.update_meal_card(mid, 1, eaten, 'cook')
+    with pytest.raises(ValueError, match='устарела'):
+        s.update_meal_card(mid, 1, eaten, 'stale')
+    assert s.get_meal(mid) == edited
+    replacement = s.Meal(name=meal.name, ingredients=meal.ingredients, meal_id=mid, expected_revision=2)
+    after = s.save_meals([replacement], 'replace')['items'][0]
+    assert after['status'] == 'cooked' and after['recipe'] == meal.recipe
+    assert after['nutrition'] == first['nutrition']
+    s.update_meal_card(mid, 3, eaten, 'eat')
+    assert s.list_meals()['items'][0]['status'] == 'eaten'
+    s.update_meal_card(mid, 4, s.MealDetails(status='planned', nutrition=None), 'correct')
+    assert s.get_meal(mid)['nutrition'] is None and s.get_meal(mid)['status'] == 'planned'
+
+
+@pytest.mark.parametrize('bad', [
+    dict(status='unknown'), dict(recipe='x' * 8001), dict(nutrition={}),
+    *(dict(nutrition=dict(protein_g=n)) for n in ('-1', 'Infinity', 'NaN', '1e10', '1e-7', 'x')),
+])
+def test_invalid_card(service, bad):
+    with pytest.raises(ValueError):
+        service.Meal(name='Каша', **bad)
