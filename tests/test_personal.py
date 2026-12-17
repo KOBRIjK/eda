@@ -1,9 +1,11 @@
 """Only disposable PostgreSQL schemas, synthetic identities and intercepted HTTP."""
 import asyncio
 import json
+import threading
 from urllib.parse import parse_qs
 from unittest.mock import patch
 
+import anyio
 import httpx
 import psycopg
 import pytest
@@ -131,7 +133,11 @@ def test_personal_mcp(personal):
         with psycopg.connect(d.login) as c, pytest.raises(psycopg.errors.InsufficientPrivilege):
             c.execute('SELECT * FROM connector_state')
 
+        # Both signed profiles must be in flight together, including on writes.
+        concurrent = threading.Barrier(2, timeout=5)
+
         def fake_send(request, **kwargs):
+            concurrent.wait()
             assert not kwargs.get('allow_redirects')
             auth = request.headers['Authorization']
             owner = b'fixture-owner' in auth
@@ -154,3 +160,89 @@ def test_personal_mcp(personal):
             assert send.call_count == 1
 
     exercise(d, check)
+
+
+def test_busy_tools_leave_other_groups_and_account_responsive(personal):
+    from meals import server as meals
+    from pantry import server as pantry
+
+    d = personal
+
+    async def check(client):
+        loop = asyncio.get_running_loop()
+        loop_thread = threading.get_ident()
+        started = asyncio.Queue()
+        release = threading.Event()
+
+        def delayed(group, operation):
+            def wait(*args, **kwargs):
+                assert threading.get_ident() != loop_thread
+                loop.call_soon_threadsafe(started.put_nowait, group)
+                assert release.wait(15)
+                return operation(*args, **kwargs)
+            return wait
+
+        def reply(*args, **kwargs):
+            return response('{"ok": true}')
+
+        with patch.object(pantry, 'connect', delayed('pantry', pantry.connect)), \
+                patch.object(meals, 'connect', delayed('meals', meals.connect)), \
+                patch('requests.sessions.Session.send', delayed('fatsecret', reply)):
+            async with asyncio.TaskGroup() as tasks:
+                try:
+                    async with asyncio.timeout(10):
+                        # Saturate one group before starting the next. No worker
+                        # can return until an unrelated request has completed.
+                        for group, name, args in [('fatsecret', 'get_diary', {'date': '2026-12-01'}),
+                                                  ('pantry', 'pantry_status', {}),
+                                                  ('meals', 'meals_status', {})]:
+                            for _ in range(4):
+                                tasks.create_task(call(client, d.local, name, **args))
+                            for _ in range(4):
+                                assert await started.get() == group
+                        assert (await call(client, d.friend, 'account_status'))['authenticated']
+                finally:
+                    release.set()
+
+    exercise(d, check)
+
+
+@pytest.mark.asyncio
+async def test_cancelled_fatsecret_write_waiting_for_capacity():
+    from fatsecret_connector.config import WeightDefaults
+    from fatsecret_connector.server import register_personal_tools
+    from mcp.server.fastmcp import FastMCP
+
+    mcp = FastMCP('test')
+    register_personal_tools(mcp, ORIGIN + '/test/connect')
+    loop = asyncio.get_running_loop()
+    started = asyncio.Queue()
+    release = threading.Event()
+
+    def read(path, params, **kwargs):
+        assert not kwargs.get('write')
+        loop.call_soon_threadsafe(started.put_nowait, path)
+        assert release.wait(10)
+        return {}
+
+    with patch('fatsecret_connector.personal.current') as current:
+        client = current.return_value
+        client.settings.weight_defaults = WeightDefaults()
+        client.api.side_effect = read
+        async with asyncio.TaskGroup() as tasks:
+            try:
+                async with asyncio.timeout(5):
+                    for _ in range(4):
+                        tasks.create_task(mcp.call_tool('get_diary', {'date': '2026-12-01'}))
+                    for _ in range(4):
+                        await started.get()
+                    queued = tasks.create_task(mcp.call_tool('update_weight', {
+                        'date': '2026-12-01', 'current_weight_kg': 73}))
+                    await anyio.wait_all_tasks_blocked()
+                    assert not queued.done()
+                    queued.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await queued
+            finally:
+                release.set()
+        assert client.api.call_count == 4

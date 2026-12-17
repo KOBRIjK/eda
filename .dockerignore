@@ -46,6 +46,7 @@
 !shared/eda_oauth.py
 !shared/eda_state.py
 !shared/eda_users.py
+!shared/eda_workers.py
 !tests/test_access.py
 !tests/test_lavka_owner.py
 !tests/test_local_mcp.py

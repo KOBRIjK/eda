@@ -14,6 +14,7 @@ from fatsecret_connector.server import INSTRUCTIONS, register_personal_tools
 from eda_invites import ROLE
 from eda_oauth import METADATA, BearerGate, Settings
 from eda_users import as_user
+from eda_workers import WorkerTools
 
 SCOPE = 'eda:access'
 DATA_SCOPE = 'eda:data'
@@ -48,14 +49,17 @@ def register_data_tools(mcp):
     from meals import server as meals
     from pantry import server as pantry
 
-    # Deliberately omit backup_pantry, administrative tools and external connectors.
-    reads = (pantry.pantry_status, pantry.list_stock, pantry.stock_history,
-             pantry.calculate_stock_nutrition, meals.meals_status, meals.get_meal, meals.list_meals)
-    writes = (pantry.receive_stock, pantry.change_stock, pantry.set_stock_nutrition, meals.save_meals)
-    for tool in (*reads, *writes):
-        mcp.add_tool(tool, annotations=ToolAnnotations(
-            readOnlyHint=tool in reads, destructiveHint=tool in writes and tool != pantry.receive_stock,
-            idempotentHint=True, openWorldHint=False))
+    def register(reads, writes):
+        group = WorkerTools(mcp)
+        for tool in (*reads, *writes):
+            group.add_tool(tool, annotations=ToolAnnotations(
+                readOnlyHint=tool in reads, destructiveHint=tool in writes and tool != pantry.receive_stock,
+                idempotentHint=True, openWorldHint=False))
+
+    # Separate capacity for each store. Keep administrative tools local.
+    register((pantry.pantry_status, pantry.list_stock, pantry.stock_history, pantry.calculate_stock_nutrition),
+             (pantry.receive_stock, pantry.change_stock, pantry.set_stock_nutrition))
+    register((meals.meals_status, meals.get_meal, meals.list_meals), (meals.save_meals,))
 
 
 def create_mcp(settings, resolve=None, *, data_dsn=None, connect_path=None):

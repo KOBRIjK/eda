@@ -4,12 +4,11 @@ import math
 import re
 from typing import Annotated
 
-from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
 from ..client import FatSecretClient, days
 from ..config import WeightDefaults
-from . import READ, UPDATE
+from . import READ, UPDATE, ToolRegistry
 
 Measurement = Annotated[float, Field(strict=True, gt=0, allow_inf_nan=False)]
 
@@ -67,7 +66,7 @@ class WeightTools:
         return self.client.api('weight/v1', params, write=True)
 
 
-def register_tools(server: FastMCP, client: FatSecretClient,
+def register_tools(server: ToolRegistry, client: FatSecretClient,
                    defaults: WeightDefaults | Callable[[], WeightDefaults] | None = None):
     tools = WeightTools(client, defaults)
     server.add_tool(tools.get_weights, annotations=READ)
