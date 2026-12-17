@@ -20,6 +20,8 @@ LAVKA = ISSUER + '/lavka/mcp'
 RESOURCES = {MAIN: {'eda:access', 'eda:data', 'eda:fatsecret'}, LAVKA: {'eda:lavka'}}
 SCOPES = sorted(set.union(*RESOURCES.values()))
 BROWSER = 'eda-account'
+CHATGPT = 'eda-chatgpt'
+CHATGPT_SCOPES = {'eda:access', 'eda:data'}
 FLOW_COOKIE = '__Host-eda-flow'
 
 
@@ -76,7 +78,7 @@ class Issuer:
                 raise ValueError('Invalid client')
             client = OAuthClientInformationFull(client_id=cid, redirect_uris=urls,
                 token_endpoint_auth_method='none', grant_types=['authorization_code'],
-                response_types=['code'], scope=' '.join(SCOPES))
+                response_types=['code'], scope=' '.join(sorted(CHATGPT_SCOPES) if cid == CHATGPT else SCOPES))
             if list(map(str, client.redirect_uris)) != urls:
                 raise ValueError('Noncanonical client redirect')
             self.clients[cid] = client
@@ -104,9 +106,10 @@ class Issuer:
                 or not re.fullmatch('[a-zA-Z0-9_-]{43}', q.get('code_challenge', ''))):
             return error()
         resource = q.get('resource')
-        if resource not in RESOURCES or (client.client_id == BROWSER and resource != MAIN):
+        if resource not in RESOURCES or (client.client_id in (BROWSER, CHATGPT) and resource != MAIN):
             return error('invalid_target')
-        if not q.get('scope', '').strip() or not set(q['scope'].split()) <= RESOURCES[resource]:
+        requested = set(q.get('scope', '').split())
+        if not requested or not requested <= RESOURCES[resource].intersection(client.scope.split()):
             return error('invalid_scope')
         grant = Grant(self, resource)
         response = await AuthorizationHandler(grant).handle(request)
