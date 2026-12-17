@@ -290,4 +290,8 @@ def _save(payload, operation_key):
 
 if __name__ == '__main__':
     initialize()
-    mcp.run(transport=os.environ.get('MCP_TRANSPORT', 'streamable-http'))
+    if os.environ.get('MCP_TRANSPORT') == 'stdio':
+        mcp.run(transport='stdio')
+    else:
+        from eda_local_mcp import serve
+        serve(mcp)

@@ -19,6 +19,10 @@ def main(argv=None, *, default_config_dir: Path | None = None):
     if not 1 <= args.port <= 65535:
         parser.error('--port must be between 1 and 65535')
     server = create_server(settings=load_settings(args.config_dir), port=args.port)
+    if args.http and (os.getenv('EDA_MCP_SERVICE') or server.settings.host not in ('127.0.0.1', 'localhost', '::1')):
+        from eda_local_mcp import serve
+        serve(server)
+        return
     server.run(transport='streamable-http' if args.http else 'stdio')
 
 

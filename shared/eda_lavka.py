@@ -25,7 +25,7 @@ class OwnerLavka(BearerGate):
     exclusive_audience = True
 
     def __init__(self, app, settings):
-        super().__init__(app, settings, verified_owner, path=PATH, required=[SCOPE])
+        super().__init__(app, settings, verified_owner, path=PATH, port=PORT, required=[SCOPE])
 
     async def dispatch(self, scope, receive, send, profile, allowed):
         # Only the verified owner can reach the existing local service. No network
@@ -49,10 +49,10 @@ def main():
             check_login(c, 'lavka')
     mode = os.environ.get('EDA_LAVKA_MODE')
     if mode == 'local':
-        from yandex_lavka_mcp.server import run
+        from eda_local_mcp import serve
+        from yandex_lavka_mcp.server import mcp
 
-        os.environ['YANDEX_LAVKA_MCP_ALLOW_INSECURE'] = '1'
-        run()
+        serve(mcp)
         return
     if mode != 'owner':
         raise SystemExit('Expected EDA_LAVKA_MODE=local or owner.')
