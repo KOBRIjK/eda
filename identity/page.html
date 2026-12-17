@@ -60,6 +60,7 @@ small{font-weight:bold;letter-spacing:3px}
   {% endif %}
   {% endfor %}
 </ul>
+{% if remember %}<p>В этом браузере мы запомним ваше разрешение на {{ days }} дней.</p>{% endif %}
 <form method="post" action="/login">
   <input type="hidden" name="uid" value="{{ flow.csrf }}">
   <button name="action" value="allow">Разрешить</button>

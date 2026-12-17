@@ -13,7 +13,7 @@ import social
 from accounts import Accounts, add_user, binding, initial, random_id
 from eda_oauth import BearerGate, Settings
 from oauth import BROWSER, ISSUER, MAIN, LAVKA
-from server import PasswordAttempts, SESSION, create_app
+from server import CONSENT, CONSENT_TTL, PasswordAttempts, SESSION, create_app
 
 EMAIL = 'person@example.org'
 PASSWORD = random_id()
@@ -175,6 +175,56 @@ class LoginTest(unittest.TestCase):
         uid = csrf(page)
         self.web.post('/session/end', headers=ORIGIN, data=dict(uid=uid))
         self.assertTrue(self.web.cookies.get(name) == sealed)
+
+    def test_remember_account_after_logout(self):
+        self.grant('password')
+        uid = csrf(self.web.get('/session/end'))
+        self.web.post('/session/end', headers=ORIGIN, data=dict(uid=uid))
+        self.params.update(state=random_id(), scope='eda:data eda:access')
+        params = self.start_social('google')
+        self.assertEqual(self.web.get('/login/google', params=params).status_code, 303)
+        response = self.web.get('/login')
+        self.assertEqual(response.status_code, 303)
+        result = query(response)
+        self.assertTrue(result['state'] == self.params['state'])
+        self.assertIn('code', result)
+        self.assertEqual(self.web.get('/login').headers['location'], '/account')
+
+    def test_consent_is_limited_to_standard_account_request(self):
+        self.grant('password')
+        for change in (dict(client_id='eda-chatgpt', redirect_uri=CALLBACK),
+                       dict(redirect_uri=ISSUER+'/fatsecret/login'),
+                       dict(scope='eda:access eda:data eda:fatsecret')):
+            self.web.get('/auth', params={**self.params, **change})
+            page = self.web.get('/login')
+            self.assertIn('Разрешить доступ', page.text)
+            self.assertNotIn('180 дней', page.text)
+
+    def test_consent_expiry_and_tampering(self):
+        self.grant('password')
+        with patch('server.time', wraps=time) as clock:
+            clock.time.return_value = time.time() + CONSENT_TTL + 1
+            self.web.get('/auth', params=self.params)
+            self.assertIn('180 дней', self.web.get('/login').text)
+        value = self.web.cookies.get(CONSENT)
+        self.web.cookies.set(CONSENT, value + 'x', domain=urlsplit(ISSUER).hostname, path='/')
+        self.web.get('/auth', params=self.params)
+        self.assertIn('180 дней', self.web.get('/login').text)
+
+    def test_consent_is_bound_to_profile(self):
+        self.grant('password')
+        uid = csrf(self.web.get('/session/end'))
+        self.web.post('/session/end', headers=ORIGIN, data=dict(uid=uid))
+        other = dict(self.user, id=random_id(), email='other@example.org')
+        config = copy.deepcopy(self.config)
+        config['users'] = [other]
+        with TestClient(create_app(config, {}), base_url=ISSUER, follow_redirects=False) as client:
+            client.cookies.update(self.web.cookies)
+            client.get('/auth', params=self.params)
+            uid = csrf(client.get('/login'))
+            client.post('/login', headers=ORIGIN, data=dict(uid=uid, action='password',
+                                                          email=other['email'], password=PASSWORD))
+            self.assertIn('180 дней', client.get('/login').text)
 
     def test_google(self):
         self.verify_flow('google')
