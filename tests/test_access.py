@@ -16,7 +16,7 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 from eda_access import DATA_SCOPE, METADATA, SCOPE, Settings, create_app
-from eda_invites import enable_data, manage, setup
+from eda_invites import enable_data, enable_social, manage, setup
 from eda_users import as_user, bind_user
 from test_users import database, migration
 
@@ -78,6 +78,40 @@ def test_limited_login_expiry_and_owner(access):
     with psycopg.connect(d.admin) as c:
         c.execute('UPDATE users SET is_active=false')
     assert d.admit(ISSUER, 'owner', owner_mail) is None
+
+
+def test_social_invitation(access):
+    d = access
+    role = 'social_test_' + uuid4().hex
+    password = secrets.token_hex(24)
+    with psycopg.connect(d.admin) as c:
+        enable_social(c, password, role)
+        enable_social(c, password, role)
+        schema = c.execute('SELECT current_schema()').fetchone()[0]
+    d.extra_roles.append(role)
+    login = make_conninfo(d.admin, user=role, password=password, options=f'-csearch_path={schema}')
+
+    def allowed(email=MAIL, subject='social:first'):
+        with psycopg.connect(login) as c:
+            return c.execute('SELECT eda_social_allowed(%s,%s,%s)', (ISSUER, email, subject)).fetchone()[0]
+
+    for query in ('SELECT * FROM eda_invitations', 'SELECT * FROM stock',
+                  'SELECT eda_admit(NULL,NULL,NULL)'):
+        with psycopg.connect(login) as c, pytest.raises(psycopg.errors.InsufficientPrivilege):
+            c.execute(query)
+    assert not allowed()
+    d.manage('invite-owner', 'owner@example.invalid')
+    assert not allowed('owner@example.invalid')
+    d.manage('invite')
+    assert allowed() and d.manage('status') == 'pending'
+    with psycopg.connect(d.admin) as c:
+        c.execute('UPDATE eda_invitations SET expires_at=now()')
+    assert not allowed()
+    d.manage('invite')
+    assert d.admit(ISSUER, 'social:first', MAIL)
+    assert allowed() and not allowed(subject='social:second')
+    d.manage('revoke')
+    assert not allowed()
 
 
 def test_atomic_claim_and_revoke(access):
