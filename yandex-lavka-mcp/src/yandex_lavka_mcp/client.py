@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import html
 import json
+import logging
 import re
 import uuid
 from typing import Any
@@ -28,8 +29,11 @@ from urllib.parse import quote, unquote
 import httpx
 
 from .config import Config
-from .endpoints import resolve_base_url, resolve_endpoint
-from .errors import LavkaApiError, LavkaAuthError, LavkaConfigError
+from .endpoints import DEFAULT_BASE_URL, LAVKA_HOST, resolve_base_url, resolve_endpoint
+from .errors import (
+    LavkaApiError, LavkaAuthError, LavkaCaptchaError, LavkaCatalogError, LavkaConfigError,
+    LavkaLocationError, LavkaRedirectError,
+)
 
 _DEFAULT_HEADERS = {
     "Accept": "application/json",
@@ -38,8 +42,8 @@ _DEFAULT_HEADERS = {
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
     ),
-    "Origin": "https://lavka.yandex.ru",
-    "Referer": "https://lavka.yandex.ru/",
+    "Origin": DEFAULT_BASE_URL,
+    "Referer": DEFAULT_BASE_URL + "/",
     "X-Requested-With": "XMLHttpRequest",
 }
 
@@ -58,6 +62,35 @@ _CART_WRITE_LOCK = asyncio.Lock()
 # Match JSON string escapes as well (e.g. an escaped slash in a token).
 _CSRF_RE = re.compile(r'"csrfToken"\s*:\s*("(?:[^"\\]|\\.)*")')
 _AUTH_PROXY_CSRF_RE = re.compile(r'"authProxyCsrfToken"\s*:\s*("(?:[^"\\]|\\.)*")')
+
+
+def _omit_session_urls(record: logging.LogRecord) -> bool:
+    # HTTPX INFO includes both the order detail path and the history cursor.
+    return DEFAULT_BASE_URL not in record.getMessage()
+
+
+logging.getLogger("httpx").addFilter(_omit_session_urls)
+# Transport debug traces can contain response headers, including Set-Cookie.
+_httpcore_log = logging.getLogger("httpcore")
+_httpcore_log.setLevel(max(_httpcore_log.level, logging.WARNING))
+
+
+async def _check_origin(request: httpx.Request) -> None:
+    url = request.url
+    if (
+        url.scheme != "https"
+        or url.host != LAVKA_HOST
+        or url.port not in (None, 443)
+        or url.userinfo
+        or request.headers.get("host") != LAVKA_HOST
+    ):
+        raise LavkaConfigError("Unexpected Lavka request destination.")
+
+
+async def _reject_redirect(response: httpx.Response) -> None:
+    # Applies to both the CSRF bootstrap/refresh and every API call, before parsing.
+    if 300 <= response.status_code < 400:
+        raise LavkaRedirectError("Lavka redirect blocked.", status=response.status_code)
 
 
 def _pick(data: dict[str, Any], *keys: str, default: Any = None) -> Any:
@@ -135,13 +168,24 @@ class LavkaClient:
         self._auth_proxy_csrf_token: str | None = None
 
     async def __aenter__(self) -> "LavkaClient":
-        headers = {**_DEFAULT_HEADERS, **self._config.headers}
+        headers = httpx.Headers(_DEFAULT_HEADERS)
+        for name, value in self._config.headers.items():
+            if name.lower() not in {"accept", "accept-language", "user-agent"}:
+                raise LavkaConfigError("Unsupported custom Lavka header.")
+            headers[name] = value
+        cookies = httpx.Cookies()
+        for name, value in self._config.cookies.items():
+            cookies.set(name, value, domain=LAVKA_HOST, path="/")
+        for cookie in cookies.jar:
+            cookie.secure = True
         self._client = httpx.AsyncClient(
             base_url=self._base_url,
             headers=headers,
-            cookies=self._config.cookies,
+            cookies=cookies,
             timeout=httpx.Timeout(20.0),
-            follow_redirects=True,
+            trust_env=False,
+            follow_redirects=False,
+            event_hooks={"request": [_check_origin], "response": [_reject_redirect]},
         )
         return self
 
@@ -197,12 +241,17 @@ class LavkaClient:
         if (self._csrf_token or self._auth_proxy_csrf_token) and not force:
             return
         assert self._client is not None
-        resp = await self._client.get("/")
+        try:
+            resp = await self._client.get("/")
+        except httpx.HTTPError:
+            raise LavkaApiError("Lavka session request failed.") from None
         if resp.status_code in (401, 403):
             raise LavkaAuthError(
                 f"Lavka session is not authorized (HTTP {resp.status_code}). "
                 "Re-capture your Yandex cookies."
             )
+        if not resp.is_success:
+            raise LavkaApiError("Lavka session request failed.", status=resp.status_code)
         match = _CSRF_RE.search(resp.text)
         proxy_match = _AUTH_PROXY_CSRF_RE.search(resp.text)
         self._csrf_token = json.loads(match.group(1)) if match else None
@@ -227,6 +276,8 @@ class LavkaClient:
         # loop, so retries reuse the same values.
         path = spec["path"]
         if path_params:
+            if any(str(value).strip() in {"", ".", ".."} for value in path_params.values()):
+                raise LavkaApiError("Invalid Lavka path parameter.")
             path = path.format(
                 **{k: quote(str(v), safe="") for k, v in path_params.items()}
             )
@@ -245,12 +296,12 @@ class LavkaClient:
                 resp = await self._client.request(
                     method, path, headers=self._lavka_headers(), **kwargs
                 )
-            except httpx.HTTPError as exc:
+            except httpx.HTTPError:
                 if attempt < max_retries:
                     attempt += 1
                     await asyncio.sleep(_RETRY_BACKOFF_SECONDS * attempt)
                     continue
-                raise LavkaApiError(f"Network error calling {name}: {exc}") from exc
+                raise LavkaApiError("Lavka network request failed.") from None
 
             if resp.status_code in (401, 403):
                 # A stale CSRF token also shows up as 401 — refresh once and retry
@@ -277,19 +328,12 @@ class LavkaClient:
                 )
             try:
                 data = resp.json()
-            except ValueError as exc:
-                raise LavkaApiError(f"Non-JSON response from {name}.") from exc
+            except ValueError:
+                raise LavkaApiError("Invalid Lavka response.") from None
             # Yandex anti-bot answers 200 with a captcha instead of data. It is
             # decided by the caller's IP (same cookies work from another network).
             if isinstance(data, dict) and data.get("type") == "captcha":
-                raise LavkaApiError(
-                    f"Yandex anti-bot returned a captcha instead of data on {name}: "
-                    "A manual Yandex verification is required from the same network as "
-                    "this connector. The existing captcha pass may have expired. "
-                    "After verification, securely refresh the spravka cookie in the "
-                    "stored Lavka configuration or YANDEX_LAVKA_MCP_SPRAVKA. "
-                    "Do not paste session cookies into chat."
-                )
+                raise LavkaCaptchaError("Yandex captcha requires manual verification.")
             return data
 
     # -- trimming ----------------------------------------------------------
@@ -538,7 +582,7 @@ class LavkaClient:
             for cat in group["categories"]:
                 if cat.get("id") == category_id or cat.get("slug") == category_id:
                     return group["id"], group["title"]
-        raise LavkaApiError(
+        raise LavkaCatalogError(
             f"Category {category_id!r} not found in the {layout_slug!r} catalog. "
             f"Known groups: {titles}"
         )
@@ -587,7 +631,7 @@ class LavkaClient:
                 category_id, layout_slug=layout_slug
             )
             if not gid:
-                raise LavkaApiError(
+                raise LavkaCatalogError(
                     f"No parent group found for category {category_id!r}; pass "
                     "group_id explicitly."
                 )
@@ -645,7 +689,7 @@ class LavkaClient:
             )
             if not match:
                 names = [s["title"] for s in subcategories.values()]
-                raise LavkaApiError(
+                raise LavkaCatalogError(
                     f"Subcategory {subcategory!r} not found in this category. "
                     f"Available: {names}"
                 )
@@ -865,7 +909,7 @@ class LavkaClient:
             None,
         )
         if not first:
-            raise LavkaApiError(f"No address match for {query!r}.")
+            raise LavkaLocationError("No matching address.")
         lon, lat = first["position"][0], first["position"][1]
         gres = await self._call(
             "geo_geocode",
