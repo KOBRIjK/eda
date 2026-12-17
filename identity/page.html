@@ -32,7 +32,7 @@ small{font-weight:bold;letter-spacing:3px}
   <button name="action" value="password">Войти</button>
 </form>
 {% if providers %}
-<p>или через привязанный аккаунт</p>
+<p>или через Google и Яндекс ID</p>
 <form method="post" action="/login">
   <input type="hidden" name="uid" value="{{ flow.csrf }}">
   {% for name in providers %}
@@ -68,7 +68,10 @@ small{font-weight:bold;letter-spacing:3px}
 </form>
 {% elif kind == 'unbound' %}
 <h1>Аккаунт не привязан</h1>
-<p>Подтвердите личность у администратора и передайте ему код привязки.</p><code>{{ code }}</code>
+<p>Выберите аккаунт с той же основной почтой, что и в одобренной заявке. Разрешите доступ к адресу почты.</p>
+<p><a href="/login">Повторить вход</a> · <a href="/account/request">Запросить доступ</a></p>
+<details><summary>Привязка к существующему профилю</summary>
+<p>Подтвердите личность у администратора и передайте ему код привязки.</p><code>{{ code }}</code></details>
 {% elif kind == 'logout' %}
 <h1>Выйти из Eda?</h1>
 <form method="post" action="/session/end">

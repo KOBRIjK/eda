@@ -5,6 +5,8 @@ import json
 import re
 import secrets
 import uuid
+
+import psycopg
 from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -56,6 +58,18 @@ class Accounts:
                     if not re.fullmatch('[a-f0-9]{64}', code) or code in self.links:
                         raise ValueError('Invalid binding')
                     self.links[code] = user
+
+    def invited(self, provider, subject, email, issuer, password):
+        if not password or not email or email in self.emails:
+            return None
+        # Keep the manual linking code private even from relying parties.
+        candidate = 'social:' + binding(self.config, 'social:' + provider, subject)
+        with psycopg.connect(host='postgres', dbname='eda', user='eda_identity',
+                             password=password, connect_timeout=4) as c:
+            allowed = c.execute('SELECT public.eda_social_allowed(%s,%s,%s)',
+                                (issuer, email, candidate)).fetchone()[0]
+        if allowed:
+            return dict(id=candidate, email=email)
 
     def authenticate(self, email, password):
         user = self.emails.get(email.strip().lower())

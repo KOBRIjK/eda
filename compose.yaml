@@ -41,6 +41,7 @@ services:
         bind:
           create_host_path: false
     environment:
+      EDA_IDENTITY_PASSWORD: ${EDA_IDENTITY_PASSWORD:-}
       GOOGLE_CLIENT_ID: ${EDA_GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${EDA_GOOGLE_CLIENT_SECRET:-}
       YANDEX_CLIENT_ID: ${EDA_YANDEX_CLIENT_ID:-}
@@ -128,6 +129,7 @@ services:
     environment:
       <<: *database
       EDA_OAUTH_ISSUER: ${EDA_OAUTH_ISSUER:-}
+      EDA_IDENTITY_PASSWORD: ${EDA_IDENTITY_PASSWORD:-}
       EDA_ACCESS_PASSWORD: ${EDA_ACCESS_PASSWORD:-}
 
   access:

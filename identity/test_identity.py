@@ -48,7 +48,7 @@ class LoginTest(unittest.TestCase):
             return httpx.Response(200, json={'keys': [{k: self.google[k] for k in ('kid','kty','n','e','alg')}]})
         if req.url.host == 'login.yandex.ru':
             self.assertTrue(req.headers['Authorization'].startswith('OAuth '))
-            return httpx.Response(200, json=dict(id=self.subject, client_id=self.yandex_client))
+            return httpx.Response(200, json=dict(id=self.subject, client_id=self.yandex_client, **self.profile))
         data = parse_qs(req.content.decode())
         self.assertTrue(social.challenge(data['code_verifier'][0]) == self.external_params['code_challenge'])
         if req.url.host == 'oauth.yandex.ru':
@@ -56,7 +56,7 @@ class LoginTest(unittest.TestCase):
         self.assertEqual(req.url.host, 'oauth2.googleapis.com')
         now = int(time.time())
         token = jwt.encode(dict(iss='https://accounts.google.com', sub=self.subject, iat=now,
-                                exp=now+300, aud='google', nonce=self.external_params['nonce']),
+                                exp=now+300, aud='google', nonce=self.external_params['nonce'], **self.profile),
                            jwt.PyJWK.from_dict(self.google).key, algorithm='RS256',
                            headers={'kid': self.google['kid']})
         return httpx.Response(200, json={'id_token': token})
@@ -64,6 +64,10 @@ class LoginTest(unittest.TestCase):
     def setUp(self):
         env = dict(GOOGLE_CLIENT_ID='google', GOOGLE_CLIENT_SECRET=random_id(),
                    YANDEX_CLIENT_ID='yandex', YANDEX_CLIENT_SECRET=random_id())
+        self.profile = {}
+        self.expected_email = EMAIL
+        self.expected_id = self.user['id']
+        env['EDA_IDENTITY_PASSWORD'] = random_id()
         self.subject, self.yandex_client = '123', 'yandex'
         app = create_app(self.config, env, httpx.MockTransport(self.external))
         self.web = self.enterContext(TestClient(app, base_url=ISSUER, follow_redirects=False))
@@ -104,7 +108,7 @@ class LoginTest(unittest.TestCase):
         self.assertEqual(response.status_code, 303)
         page = self.web.get('/login')
         self.assertIn('Разрешить доступ', page.text)
-        self.assertIn(EMAIL, page.text)
+        self.assertIn(self.expected_email, page.text)
         self.assertNotIn(self.params['resource'], page.text)
         if self.params['client_id'] == BROWSER:
             self.assertIn('Личный кабинет Eda', page.text)
@@ -144,7 +148,7 @@ class LoginTest(unittest.TestCase):
         self.assertNotIn('d', keys['keys'][0])
         with patch.object(gate.keys, 'fetch_data', return_value=keys):
             identity, _ = gate.verify(token, browser_client=form['client_id'])
-            self.assertEqual(identity, (ISSUER, self.user['id'], EMAIL))
+            self.assertEqual(identity, (ISSUER, self.expected_id, self.expected_email))
             gate.resource = MAIN if form['resource'] == LAVKA else LAVKA
             with self.assertRaises(jwt.InvalidAudienceError):
                 gate.verify(token)
@@ -262,6 +266,48 @@ class LoginTest(unittest.TestCase):
         self.yandex_client = 'wrong'
         params = self.start_social('yandex')
         self.assertEqual(self.web.get('/login/yandex', params=params).status_code, 400)
+
+    def invited_flow(self, provider, address):
+        self.subject = 'new-guest'
+        self.expected_email = address
+        self.expected_id = 'social:' + binding(self.config, 'social:' + provider, self.subject)
+        with patch('accounts.psycopg.connect') as connect:
+            cursor = connect.return_value.__enter__.return_value.execute
+            cursor.return_value.fetchone.return_value = (True,)
+            self.verify_flow(provider)
+            self.assertEqual(cursor.call_args.args[1], (ISSUER, address, self.expected_id))
+        self.assertIn('email', self.external_params['scope'])
+        self.assertNotIn(address, Accounts(self.config).emails)
+
+    def test_invited_google(self):
+        self.profile = dict(email='Guest@Gmail.com', email_verified=True)
+        self.invited_flow('google', 'guest@gmail.com')
+
+    def test_invited_yandex(self):
+        self.profile = dict(default_email='guest@yandex.ru', emails=['guest@yandex.ru'])
+        self.invited_flow('yandex', 'guest@yandex.ru')
+
+    def test_email_trust(self):
+        for flag in (False, 'true', 1, None):
+            self.assertIsNone(social.trusted_email('google', dict(email='a@gmail.com', email_verified=flag)))
+        external = dict(email='a@example.org', email_verified=True)
+        self.assertIsNone(social.trusted_email('google', external))
+        self.assertEqual(social.trusted_email('google', dict(external, hd='example.org')), 'a@example.org')
+        self.assertIsNone(social.trusted_email('yandex', dict(default_email=EMAIL, emails=[EMAIL])))
+        self.assertIsNone(social.trusted_email('yandex', dict(default_email='a@ya.ru', emails=[])))
+        with patch('accounts.psycopg.connect') as connect:
+            self.assertIsNone(Accounts(self.config).invited('google', 'other', EMAIL, ISSUER, random_id()))
+            connect.assert_not_called()
+
+    def test_no_invitation(self):
+        self.subject = 'new-guest'
+        self.profile = dict(email='guest@gmail.com', email_verified=True)
+        with patch('accounts.psycopg.connect') as connect:
+            connect.return_value.__enter__.return_value.execute.return_value.fetchone.return_value = (False,)
+            params = self.start_social('google')
+            response = self.web.get('/login/google', params=params)
+        self.assertIn('Аккаунт не привязан', response.text)
+        self.assertNotIn(SESSION, self.web.cookies)
 
     def test_unbound(self):
         self.subject = 'not-linked'
