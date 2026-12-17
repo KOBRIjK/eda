@@ -19,18 +19,22 @@ from yandex_lavka_mcp.client import LavkaClient  # noqa: E402
 from yandex_lavka_mcp.config import load_config  # noqa: E402
 
 
-async def main(query: str) -> None:
-    config = load_config()
-    print("authenticated:", config.is_authenticated())
-    print("location set:", config.location.is_set())
-    async with LavkaClient(config) as client:
-        print(f"\nsearch({query!r}):")
-        for p in await client.search(query, limit=5):
-            print("  ", p)
-        print("\ncart:")
-        print("  ", await client.get_cart())
+async def main(query: str) -> int:
+    try:
+        config = load_config()
+        print("authenticated:", config.is_authenticated())
+        print("location set:", config.location.is_set())
+        async with LavkaClient(config) as client:
+            await client.search(query, limit=5)
+            print("Search succeeded.")
+            await client.get_cart()
+            print("Cart retrieval succeeded.")
+    except Exception:  # Never print a session URL, response body or database error.
+        print("Lavka check failed. Check the configuration and session.", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
     q = sys.argv[1] if len(sys.argv) > 1 else "молоко"
-    asyncio.run(main(q))
+    raise SystemExit(asyncio.run(main(q)))
