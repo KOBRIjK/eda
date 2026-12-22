@@ -113,6 +113,36 @@ def enable_social(c, password, role='eda_identity'):
     elif not installed or existing != (True,):
         raise RuntimeError('Unexpected identity login')
     c.execute(sql.SQL("""
+        CREATE TABLE IF NOT EXISTS {s}.eda_refresh_sessions (
+            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+            client_id text NOT NULL, resource text NOT NULL, scope text NOT NULL,
+            subject text NOT NULL, email text NOT NULL,
+            current_hash bytea NOT NULL,
+            idle_until timestamptz NOT NULL DEFAULT now() + interval '720 hours',
+            expires_at timestamptz NOT NULL DEFAULT now() + interval '4320 hours'
+        );
+        CREATE TABLE IF NOT EXISTS {s}.eda_refresh_tokens (
+            digest bytea PRIMARY KEY,
+            session_id uuid NOT NULL REFERENCES {s}.eda_refresh_sessions ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS eda_refresh_family ON {s}.eda_refresh_tokens(session_id);
+        REVOKE ALL ON {s}.eda_refresh_sessions, {s}.eda_refresh_tokens FROM PUBLIC;
+        GRANT SELECT, INSERT, DELETE, UPDATE(current_hash, idle_until)
+            ON {s}.eda_refresh_sessions TO {login};
+        GRANT SELECT, INSERT ON {s}.eda_refresh_tokens TO {login};
+        CREATE OR REPLACE FUNCTION {s}.eda_refresh_allowed(provider text, address text, candidate text)
+            RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
+            SET search_path = pg_catalog, pg_temp AS $body$
+            SELECT EXISTS (
+                SELECT 1 FROM {s}.eda_invitations i
+                LEFT JOIN {s}.users u ON u.id=i.profile_id
+                WHERE i.issuer=provider AND i.email=address AND i.subject=candidate
+                    AND i.revoked_at IS NULL AND (u.id IS NULL OR u.is_active)
+                    AND (NOT i.owner_link OR u.is_admin)
+            )
+        $body$;
+        REVOKE ALL ON FUNCTION {s}.eda_refresh_allowed(text,text,text) FROM PUBLIC;
+        GRANT EXECUTE ON FUNCTION {s}.eda_refresh_allowed(text,text,text) TO {login};
         CREATE OR REPLACE FUNCTION {s}.eda_social_allowed(provider text, address text, candidate text)
             RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
             SET search_path = pg_catalog, pg_temp AS $body$
@@ -234,6 +264,12 @@ def main():
             elif action == 'enable-social':
                 enable_social(c, os.environ['EDA_IDENTITY_PASSWORD'])
                 result = 'Social login ready'
+            elif action == 'revoke-refresh':
+                email = normalize_email(input('Email: ').strip())
+                client = input('Client ID: ').strip()
+                c.execute('DELETE FROM eda_refresh_sessions WHERE email=%s AND client_id=%s',
+                          (email, client))
+                result = 'Refresh sessions removed'
             elif action == 'enable-account':
                 try:
                     from website.backend.schema import enable_account
