@@ -244,9 +244,52 @@ class LoginTest(unittest.TestCase):
             self.assertEqual(self.web.get('/auth', params={**self.params, **changes}).status_code, 400)
         self.verify_flow('password')
 
+    def test_refresh_eda(self):
+        self.check_refresh('eda-chatgpt', MAIN, 'eda:access eda:data offline_access')
+
+    def test_refresh_lavka(self):
+        self.check_refresh(CLIENT, LAVKA, 'eda:lavka offline_access')
+
+    def check_refresh(self, client, resource, scope):
+        self.params.update(client_id=client, redirect_uri=CALLBACK, resource=resource, scope=scope)
+        form = self.grant('password')
+        first, second = random_id(), random_id()
+        with patch('oauth.RefreshStore.issue', return_value=first) as issue:
+            pair = self.web.post('/token', data=form).json()
+            issue.assert_called_once_with(client, resource, scope, self.expected_id, EMAIL)
+            self.assertTrue(pair.get('refresh_token') == first)
+        data = dict(client_id=client, grant_type='refresh_token', refresh_token=first)
+
+        def rotate(token, cid, target, requested, issuer, valid):
+            self.assertTrue(token == first and cid == client and target is None and requested is None)
+            self.assertTrue(valid(resource, scope, self.expected_id, EMAIL))
+            self.assertFalse(valid(resource, scope, self.expected_id, 'other@example.org'))
+            return resource, scope, self.expected_id, EMAIL, second
+
+        with patch('oauth.RefreshStore.rotate', side_effect=rotate):
+            response = self.web.post('/token', data=data)
+            self.assertEqual(response.headers['cache-control'], 'no-store')
+            renewed = response.json()
+            self.assertTrue(renewed.get('refresh_token') == second)
+            self.assertTrue(pair['access_token'] != renewed['access_token'])
+            key = jwt.PyJWK(self.web.get('/jwks').json()['keys'][0]).key
+            claims = jwt.decode(renewed['access_token'], key, algorithms=['RS256'], audience=resource)
+            self.assertEqual(claims['exp']-claims['iat'], 600)
+            self.assertEqual((claims['client_id'], claims['scope']), (client, scope))
+        with patch('oauth.RefreshStore.rotate', return_value=None):
+            self.assertEqual(self.web.post('/token', data=data).json(), {'error': 'invalid_grant'})
+
+    def test_offline_scope_restrictions(self):
+        self.params.update(scope='eda:access offline_access')
+        self.assertEqual(self.web.get('/auth', params=self.params).status_code, 400)
+        self.params.update(client_id=CLIENT, redirect_uri=CALLBACK, scope='offline_access')
+        self.assertEqual(self.web.get('/auth', params=self.params).status_code, 400)
+
     def test_discovery(self):
         for path in ('oauth-authorization-server', 'openid-configuration'):
             meta = self.web.get('/.well-known/'+path).json()
+            self.assertIn('refresh_token', meta['grant_types_supported'])
+            self.assertIn('offline_access', meta['scopes_supported'])
             self.assertEqual(meta['issuer'], ISSUER)
             self.assertEqual(meta['jwks_uri'], ISSUER+'/jwks')
             self.assertEqual(meta['code_challenge_methods_supported'], ['S256'])

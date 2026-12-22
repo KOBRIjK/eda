@@ -43,6 +43,8 @@ class BearerGate:
         self.required = set(required)
         self.optional = optional
         self.scopes = [*required, optional] if optional else list(required)
+        if settings.issuer == self.origin:
+            self.scopes.append('offline_access')
         self.metadata = METADATA + path
         scopes = ' '.join(self.scopes)
         self.challenge = f'Bearer resource_metadata="{self.origin}{self.metadata}", scope="{scopes}"'

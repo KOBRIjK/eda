@@ -109,6 +109,11 @@ class Login:
                 if account and self.remembered(request, session):
                     self.issuer.flows.get(ticket, consume=True)
                     return self.issuer.finish(flow, True)
+                params = flow['params']
+                if 'offline_access' in params.scopes:
+                    notice = 'Продлевать доступ до 180 дней при перерывах меньше 30 дней'
+                    scopes = [notice if s == 'offline_access' else s for s in params.scopes]
+                    flow = dict(flow, params=params.model_copy(update={'scopes': scopes}))
                 return page('consent', flow=flow, email=session[2])
             return page('login', flow=flow, providers=self.providers)
 
@@ -203,8 +208,9 @@ class Login:
 
 
 def create_app(config, env=None, transport=None):
-    issuer = Issuer(Accounts(config))
-    login = Login(issuer, os.environ if env is None else env, transport)
+    env = os.environ if env is None else env
+    issuer = Issuer(Accounts(config), env.get('EDA_IDENTITY_PASSWORD'))
+    login = Login(issuer, env, transport)
     app = Starlette(routes=[
         Route('/auth', issuer.auth),
         Route('/login', login.login, methods=['GET', 'POST']),

@@ -325,8 +325,14 @@ location = /.well-known/oauth-protected-resource/lavka/mcp {
 
 Для подключения ChatGPT зарегистрируйте в массиве clients файла config.json сервиса identity
 клиента `eda-chatgpt` с адресом возврата `https://chatgpt.com/connector_platform_oauth_redirect`.
-Выберите ручную регистрацию без секрета и укажите `eda:access eda:data`.
-Для этого идентификатора identity разрешает только основной ресурс `/mcp` и эти две области
+Выберите ручную регистрацию без секрета и укажите `eda:access eda:data offline_access`.
+Для отдельного клиента Лавки используйте `eda:lavka offline_access` на `/lavka/mcp`.
+Параметр `offline_access` разрешает автоматическое продление после согласия пользователя.
+JWT действует 10 минут, продление доступно до 30 дней бездействия и до 180 дней с момента входа.
+Перед обновлением identity повторите `access-admin enable-social` из новой версии.
+См. [настройку, отзыв и переподключение ChatGPT](identity/README.md#продление-доступа-mcp).
+
+Для `eda-chatgpt` identity разрешает только основной ресурс `/mcp` и две области
 доступа (вход, чтение и изменение запасов и блюд). Запросы FatSecret и Лавки отклоняются.
 
 По умолчанию у `access` по-прежнему доступен только `account_status`. Режим данных включается

@@ -4,6 +4,9 @@ import time
 from urllib.parse import urlsplit
 
 import jwt
+import psycopg
+from starlette.concurrency import run_in_threadpool
+from eda_refresh import RefreshStore
 from jwt.algorithms import RSAAlgorithm
 from mcp.server.auth.handlers.authorize import AuthorizationHandler
 from mcp.server.auth.handlers.token import TokenHandler
@@ -18,6 +21,7 @@ from social import ISSUER
 MAIN = ISSUER + '/mcp'
 LAVKA = ISSUER + '/lavka/mcp'
 RESOURCES = {MAIN: {'eda:access', 'eda:data', 'eda:fatsecret'}, LAVKA: {'eda:lavka'}}
+OFFLINE = 'offline_access'
 SCOPES = sorted(set.union(*RESOURCES.values()))
 BROWSER = 'eda-account'
 CHATGPT = 'eda-chatgpt'
@@ -61,7 +65,10 @@ class Temporary:
 
 
 class Issuer:
-    def __init__(self, accounts):
+    def __init__(self, accounts, password=None):
+        self.refresh = RefreshStore(password) if password else None
+        self.grants = ['authorization_code', 'refresh_token'] if password else ['authorization_code']
+        self.scopes = SCOPES + ([OFFLINE] if password else [])
         self.accounts = accounts
         config = accounts.config
         self.flows, self.codes = Temporary(600), Temporary(60)
@@ -76,9 +83,12 @@ class Issuer:
             if (not re.fullmatch(r'[\w-]+', cid) or cid in self.clients or not urls
                     or any(urlsplit(url).scheme != 'https' or '#' in url for url in urls)):
                 raise ValueError('Invalid client')
+            scopes = sorted(CHATGPT_SCOPES) if cid == CHATGPT else SCOPES
+            if cid != BROWSER and self.refresh:
+                scopes = [*scopes, OFFLINE]
             client = OAuthClientInformationFull(client_id=cid, redirect_uris=urls,
-                token_endpoint_auth_method='none', grant_types=['authorization_code'],
-                response_types=['code'], scope=' '.join(sorted(CHATGPT_SCOPES) if cid == CHATGPT else SCOPES))
+                token_endpoint_auth_method='none', grant_types=['authorization_code'] if cid == BROWSER else self.grants,
+                response_types=['code'], scope=' '.join(scopes))
             if list(map(str, client.redirect_uris)) != urls:
                 raise ValueError('Noncanonical client redirect')
             self.clients[cid] = client
@@ -86,8 +96,8 @@ class Issuer:
     async def discovery(self, request):
         return JSONResponse(dict(issuer=ISSUER, authorization_endpoint=ISSUER + '/auth',
             token_endpoint=ISSUER + '/token', jwks_uri=ISSUER + '/jwks',
-            end_session_endpoint=ISSUER + '/session/end', scopes_supported=SCOPES,
-            response_types_supported=['code'], grant_types_supported=['authorization_code'],
+            end_session_endpoint=ISSUER + '/session/end', scopes_supported=self.scopes,
+            response_types_supported=['code'], grant_types_supported=self.grants,
             code_challenge_methods_supported=['S256'], token_endpoint_auth_methods_supported=['none'],
             authorization_response_iss_parameter_supported=True))
 
@@ -99,6 +109,11 @@ class Issuer:
         if client and fields.get('redirect_uri') in map(str, client.redirect_uris):
             return client
 
+    def allowed(self, client, resource, requested):
+        rights = requested - {OFFLINE}
+        return (bool(rights) and rights <= RESOURCES.get(resource, set())
+                and requested <= set(client.scope.split()))
+
     async def auth(self, request):
         q = request.query_params
         client = self.client_for(q)
@@ -109,7 +124,7 @@ class Issuer:
         if resource not in RESOURCES or (client.client_id in (BROWSER, CHATGPT) and resource != MAIN):
             return error('invalid_target')
         requested = set(q.get('scope', '').split())
-        if not requested or not requested <= RESOURCES[resource].intersection(client.scope.split()):
+        if not self.allowed(client, resource, requested):
             return error('invalid_scope')
         grant = Grant(self, resource)
         response = await AuthorizationHandler(grant).handle(request)
@@ -133,6 +148,44 @@ class Issuer:
 
     async def token(self, request):
         form = await request.form()
+        try:
+            if form.get('grant_type') == 'refresh_token':
+                return await self.renew(form)
+            return await self.exchange(request, form)
+        except psycopg.Error:
+            return JSONResponse({'error': 'temporarily_unavailable'}, status_code=503)
+
+    async def renew(self, form):
+        client = self.clients.get(form.get('client_id'))
+        token = form.get('refresh_token', '')
+        if (not unique(form) or not client or 'refresh_token' not in client.grant_types
+                or not re.fullmatch('[A-Za-z0-9_-]{43}', token)):
+            return error()
+
+        def valid(resource, scope, subject, email):
+            user = self.accounts.users.get(subject)
+            known = user['email'] == email if user else (
+                subject.startswith('social:') and email not in self.accounts.emails)
+            return known and self.allowed(client, resource, set(scope.split()))
+
+        result = await run_in_threadpool(self.refresh.rotate, token, client.client_id,
+                                         form.get('resource'), form.get('scope'), ISSUER, valid)
+        if not result:
+            return error('invalid_grant')
+        pair = self.sign(client.client_id, *result)
+        return JSONResponse(pair.model_dump(mode='json', exclude_none=True),
+                            headers={'Pragma': 'no-cache'})
+
+    def sign(self, client, resource, scope, subject, email, refresh):
+        now = int(time.time())
+        claims = dict(iss=ISSUER, aud=resource, sub=subject, client_id=client,
+                      scope=scope, email=email, email_verified=True,
+                      iat=now, exp=now + 600, jti=random_id())
+        token = jwt.encode(claims, self.key, algorithm='RS256',
+                           headers={'typ': 'at+jwt', 'kid': self.kid})
+        return OAuthToken(access_token=token, expires_in=600, scope=scope, refresh_token=refresh)
+
+    async def exchange(self, request, form):
         if (not unique(form) or not self.client_for(form) or form.get('grant_type') != 'authorization_code'
                 or not re.fullmatch(r'[A-Za-z0-9._~-]{43,128}', form.get('code_verifier', ''))):
             return error()
@@ -169,11 +222,8 @@ class Grant:
         flow = self.server.codes.get(code.code, consume=True)
         if not flow:
             raise TokenError('invalid_grant')
-        now = int(time.time())
-        scope = ' '.join(code.scopes)
-        claims = dict(iss=ISSUER, aud=code.resource, sub=code.subject, client_id=client.client_id,
-                      scope=scope, email=flow['email'], email_verified=True,
-                      iat=now, exp=now + 600, jti=random_id())
-        token = jwt.encode(claims, self.server.key, algorithm='RS256',
-                           headers={'typ': 'at+jwt', 'kid': self.server.kid})
-        return OAuthToken(access_token=token, expires_in=600, scope=scope)
+        args = (client.client_id, code.resource, ' '.join(code.scopes), code.subject, flow['email'])
+        refresh = None
+        if OFFLINE in code.scopes:
+            refresh = await run_in_threadpool(self.server.refresh.issue, *args)
+        return self.server.sign(*args, refresh)

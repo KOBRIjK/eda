@@ -80,6 +80,54 @@ def test_limited_login_expiry_and_owner(access):
     assert d.admit(ISSUER, 'owner', owner_mail) is None
 
 
+def test_refresh_rotation(access, monkeypatch):
+    from eda_refresh import RefreshStore, digest
+
+    d = access
+    role, password = 'refresh_test_' + uuid4().hex, secrets.token_hex(24)
+    with psycopg.connect(d.admin) as c:
+        enable_social(c, password, role)
+    d.extra_roles.append(role)
+    store = RefreshStore(password)
+    monkeypatch.setattr(store, 'connect', lambda: psycopg.connect(d.admin, user=role, password=password))
+    d.manage('invite')
+    assert d.admit(ISSUER, 'friend', MAIL)
+    scope = 'eda:access offline_access'
+
+    def issue():
+        return store.issue('client', RESOURCE, scope, 'friend', MAIL)
+
+    def rotate(token, client='client', target=None, requested=None):
+        return store.rotate(token, client, target, requested, ISSUER, lambda *args: True)
+
+    token = issue()
+    with store.connect() as c:
+        assert c.execute('SELECT digest FROM eda_refresh_tokens').fetchone()[0] == digest(token)
+        original = c.execute('SELECT expires_at FROM eda_refresh_sessions').fetchone()[0]
+    assert rotate(token, client='other') is None
+    assert rotate(token, target='https://other.example/mcp') is None
+    assert rotate(token, requested='eda:lavka') is None
+    next_token = rotate(token, target=RESOURCE, requested=scope)[-1]
+    assert token != next_token
+    with store.connect() as c:
+        assert c.execute('SELECT expires_at FROM eda_refresh_sessions').fetchone()[0] == original
+    assert rotate(token) is None
+    assert rotate(next_token) is None
+    token = issue()
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(rotate, [token, token]))
+    winner, = [result for result in results if result]
+    assert rotate(winner[-1]) is None
+    for column in ('idle_until', 'expires_at'):
+        token = issue()
+        with psycopg.connect(d.admin) as c:
+            c.execute(sql.SQL('UPDATE eda_refresh_sessions SET {}=now()').format(sql.Identifier(column)))
+        assert rotate(token) is None
+    token = issue()
+    d.manage('revoke')
+    assert rotate(token) is None
+
+
 def test_social_invitation(access):
     d = access
     role = 'social_test_' + uuid4().hex
