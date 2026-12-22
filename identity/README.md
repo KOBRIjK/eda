@@ -135,7 +135,7 @@ EDA_LINK_TOKEN_URL=https://eda.ibiskander.ru/token
 
 ```sh
 docker compose run --rm backup
-docker compose build access-admin
+docker compose build pantry
 docker compose run --rm --no-deps access-admin enable-social
 ```
 
@@ -158,8 +158,11 @@ SHA-256 хеши токенов и параметры сессии. Срок б�
 
 Для отзыва всех продлений одной учётной записи в конкретном приложении выполните
 `docker compose run --rm --no-deps access-admin revoke-refresh` и введите почту и идентификатор
-клиента. Выданные JWT действуют до 10 минут. Для блокировки самого доступа отзовите приглашение.
+клиента. Если у клиента есть несколько сессий для этой почты, команда отзывает их все.
+Выданные JWT действуют до 10 минут. Для блокировки самого доступа отзовите приглашение.
 
+
+### Публикация
 
 После согласования публикации выполните `docker compose up -d --no-deps --force-recreate identity`.
 Включите [nginx.inc](nginx.inc) внутри server только за HTTPS с отключённой записью запросов.
