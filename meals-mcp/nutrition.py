@@ -34,8 +34,10 @@ class MealNutrition(BaseModel):
 
     @model_validator(mode='after')
     def check_values(self):
+        # Older requests with a partial total must reach the operation replay check.
+        # New writes require all four fields after ingredient resolution.
         if all(getattr(self, key) is None for key in NUTRIENTS):
-            raise ValueError('Укажите хотя бы один показатель КБЖУ')
+            raise ValueError('Укажите все четыре показателя КБЖУ')
         return self
 
 

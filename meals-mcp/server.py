@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import psycopg
 from eda_users import bind_service, has_users, storage_connection
-from meals.nutrition import Label, MealNutrition, Unmeasured, portion, resolve
+from meals.nutrition import Label, MealNutrition, NUTRIENTS, Unmeasured, portion, resolve
 from psycopg import sql
 from psycopg.types.json import Jsonb
 from mcp.server.fastmcp import FastMCP
@@ -23,7 +23,9 @@ mcp = FastMCP('meals', host=os.environ.get('MCP_HOST', '127.0.0.1'),
               instructions='''Постоянное хранилище блюд и граммовок между чатами.
 Перед ответами о сохранённых блюдах читай list_meals/get_meal, не полагайся на контекст.
 Сохраняй согласованные блюда через save_meals. Неизвестные граммовки — null, не угадывай.
-Рецепт сохраняй в recipe. КБЖУ порции рассчитываются по ингредиентам.
+Рецепт сохраняй в recipe. При сохранении обязательны все четыре КБЖУ на порцию.
+Если расчёт по ингредиентам невозможен, передай известные КБЖУ порции в nutrition.
+Текст в note или recipe не заменяет эти поля. Неизвестные значения не заменяй нулями.
 Для нового продукта передай ingredients[].nutrition с базой, источником и всеми четырьмя значениями.
 Для мл и штук укажи unit и quantity в nutrition. Не приравнивай миллилитры или штуки к граммам.
 Отмечай справочные оценки estimated=true. Не подставляй итоги дня.
@@ -54,7 +56,7 @@ class MealDetails(BaseModel):
         default=None, description='В плане, приготовлено или съедено. По умолчанию статус сохраняется')
     recipe: str | None = Field(default=None, max_length=8000, description='Приготовление по шагам')
     nutrition: MealNutrition | None = Field(
-        default=None, description='Для старых записей без раскладки. Расчёт из ингредиентов имеет приоритет')
+        default=None, description='Все четыре КБЖУ на порцию. Обязательны, если их нельзя рассчитать по составу')
 
     def payload(self):
         # Keep pre-card fingerprints and preserve omitted details on replacements.
@@ -185,7 +187,7 @@ def list_meals(query: str = '', date_filter: str | None = None, limit: int = 100
 
 @mcp.tool()
 def save_meals(items: list[Meal], operation_key: str) -> dict:
-    """Сохранить блюда атомарно. Для замены нужны meal_id, expected_revision и полный состав. КБЖУ порции считаются из ingredients[].nutrition и граммовок. Укажи источник и базу каждого нового продукта. Пропущенные status и recipe сохраняются. Запасы и дневник не меняются."""
+    """Сохранить блюда атомарно. Обязательны калории, белки, жиры и углеводы на порцию. Передай количества и ingredients[].nutrition с базой и источником для расчёта или все четыре значения в nutrition блюда. Не подставляй итоги дня и не оставляй КБЖУ только в описании. Для замены нужны meal_id, expected_revision и полный состав. Пропущенные status и recipe сохраняются. Запасы и дневник не меняются."""
     if not 1 <= len(items) <= 100:
         raise ValueError('Нужны 1–100 блюд')
     payload = []
@@ -236,30 +238,44 @@ def transaction(payload, operation_key, apply):
         return result
 
 
+def _prepare_nutrition(c, data, labels_ready, position):
+    # Validate after checking the operation key so pre-existing requests can still replay.
+    if 'ingredients' not in data:
+        if 'nutrition' not in data:
+            return  # A status or recipe edit must also work on legacy cards.
+        old = read_meal(c, data['meal_id'])
+        if (old.get('nutrition') or {}).get('method') == 'ingredients':
+            raise ValueError('КБЖУ рассчитаны автоматически. Измените состав блюда.')
+    else:
+        if not labels_ready:
+            raise ValueError('Для сохранения КБЖУ нужно обновить схему блюд')
+        resolve(c, data['ingredients'], data['meal_id'])
+        total = portion(data['ingredients'])
+        if total is not None:
+            data['nutrition'] = total
+            return
+        if data['meal_id'] is not None and 'nutrition' not in data:
+            old = read_meal(c, data['meal_id'])
+            if (old.get('nutrition') or {}).get('method') != 'ingredients' and all(
+                    old[key] == data[key] for key in ('name', 'grams', 'ingredients')):
+                data['nutrition'] = old.get('nutrition')
+
+    nutrition = data.get('nutrition') or {}
+    if any(nutrition.get(key) is None for key in NUTRIENTS):
+        raise ValueError(
+            f'Блюдо №{position}. Обязательны все четыре КБЖУ на порцию. '
+            'Укажите количество и КБЖУ ингредиентов или заполните calories_kcal, protein_g, fat_g и carbs_g '
+            'в nutrition блюда.')
+
+
 def _save(payload, operation_key):
     def apply(c):
         items = []
         labels_ready = c.execute("""SELECT EXISTS (SELECT 1 FROM pg_attribute
             WHERE attrelid='meal_ingredients'::regclass AND attname='nutrition' AND NOT attisdropped) AS ok""").fetchone()['ok']
-        for data in payload:
+        for number, data in enumerate(payload, 1):
+            _prepare_nutrition(c, data, labels_ready, number)
             meal_id = data['meal_id'] or str(uuid4())
-            if 'ingredients' not in data and 'nutrition' in data:
-                old = read_meal(c, meal_id)
-                if (old.get('nutrition') or {}).get('method') == 'ingredients':
-                    raise ValueError('КБЖУ рассчитаны автоматически. Измените состав блюда.')
-            if 'ingredients' in data and labels_ready:
-                resolve(c, data['ingredients'], data['meal_id'])
-                total = portion(data['ingredients'])
-                if total is not None:
-                    data['nutrition'] = total
-                elif any('nutrition' in i for i in data['ingredients']):
-                    data['nutrition'] = None
-                elif data['meal_id'] is not None:
-                    old = read_meal(c, meal_id)
-                    if (old.get('nutrition') or {}).get('method') == 'ingredients':
-                        data['nutrition'] = None
-                    elif old['ingredients'] != data['ingredients'] and 'nutrition' not in data:
-                        data['nutrition'] = None
             columns = [k for k in ('name', 'grams', 'date', 'meal', 'note', 'status', 'recipe', 'nutrition')
                        if k in data]
             values = [Jsonb(data[k]) if k == 'nutrition' and data[k] is not None else data[k] for k in columns]
