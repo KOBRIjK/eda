@@ -149,6 +149,23 @@ def test_ingredient_labels_respect_profile_and_ambiguous_lots(db):
         assert m.list_meals()['items'] == [row]
 
 
+def test_gram_ingredients_use_label_unit_without_converting_stock(db):
+    with as_user(db.a):
+        label = dict(basis_quantity='100', source='label', calories_kcal='89',
+                     protein_g='1.1', fat_g='0.3', carbs_g='23', estimated=True)
+        lots = [db.p.StockInput(name='fruit', unit='pcs', quantity='4', nutrition=dict(label, unit='g')),
+                db.p.StockInput(name='other', unit='g', quantity='125', nutrition=dict(label, unit='ml'))]
+        before = db.p.receive_stock(lots, 'fruit', 'test')['items']
+        meal = db.m.Meal(name='M', ingredients=[dict(name='fruit', grams='50')])
+        row = db.m.save_meals([meal], 'one')['items'][0]
+        assert row['nutrition']['calories_kcal'] == '44.5' and row['nutrition']['estimated']
+        assert all(r['remaining_nutrition'] is None for r in before)
+        assert db.p.list_stock()['items'] == before
+        meal.ingredients[0].name = 'other'
+        with pytest.raises(ValueError, match='КБЖУ'):
+            db.m.save_meals([meal], 'two')
+
+
 def test_meals_and_ingredients(db):
     m = db.m
     portion = dict(calories_kcal='40', protein_g='10', fat_g='0', carbs_g='0')
