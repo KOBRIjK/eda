@@ -25,6 +25,7 @@
 !fatsecret-connector/tests/test_weight.py
 !identity/accounts.py
 !identity/admin.py
+!identity/linking.py
 !identity/oauth.py
 !identity/server.py
 !identity/social.py

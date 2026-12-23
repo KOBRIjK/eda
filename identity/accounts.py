@@ -59,13 +59,49 @@ class Accounts:
                         raise ValueError('Invalid binding')
                     self.links[code] = user
 
-    def invited(self, provider, subject, email, issuer, password):
-        if not password or not email or email in self.emails:
-            return None
+    @staticmethod
+    def connect(password):
+        return psycopg.connect(host='postgres', dbname='eda', user='eda_identity',
+                               password=password, connect_timeout=4,
+                               options='-csearch_path=public -cstatement_timeout=5000')
+
+    def candidate(self, provider, subject):
         # Keep the manual linking code private even from relying parties.
-        candidate = 'social:' + binding(self.config, 'social:' + provider, subject)
-        with psycopg.connect(host='postgres', dbname='eda', user='eda_identity',
-                             password=password, connect_timeout=4) as c:
+        return 'social:' + binding(self.config, 'social:' + provider, subject)
+
+    def known(self, user):
+        local = self.users.get(user['id'])
+        if local:
+            return local['email'] == user['email']
+        return user['id'].startswith('social:') and user['email'] not in self.emails
+
+    def methods(self, password, issuer, session_hash, expected=None, pending=None):
+        with self.connect(password) as c:
+            if pending:
+                args = (issuer, session_hash, expected, pending['name'], pending['candidate'], pending['email'])
+                return c.execute('SELECT public.eda_login_methods(%s,%s,%s,%s,%s,%s)', args).fetchone()[0]
+            profile = c.execute('SELECT public.eda_login_methods(%s,%s)', (issuer, session_hash)).fetchone()[0]
+        if profile and self.known(profile):
+            local = self.users.get(profile['id'], {})
+            for name in ('google', 'yandex'):
+                if name in local:
+                    profile['links'][name] = None
+            return profile
+
+    def invited(self, provider, subject, email, issuer, password):
+        if not password or not email:
+            return None
+        candidate = self.candidate(provider, subject)
+        with self.connect(password) as c:
+            linked = c.execute('SELECT public.eda_linked_user(%s,%s,%s,%s)',
+                               (issuer, provider, candidate, email)).fetchone()[0]
+            if linked:
+                if (self.known(linked) and provider not in self.users.get(linked['id'], {})
+                        and (email not in self.emails or email == linked['email'])):
+                    return linked
+                return None
+            if email in self.emails:
+                return None
             allowed = c.execute('SELECT public.eda_social_allowed(%s,%s,%s)',
                                 (issuer, email, candidate)).fetchone()[0]
         if allowed:

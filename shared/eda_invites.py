@@ -98,7 +98,7 @@ def setup(c, password, role=ROLE):
 
 
 def enable_social(c, password, role='eda_identity'):
-    """Only the issuer may check an invitation. Actual admission stays in eda_admit."""
+    """Only the issuer resolves sign-in methods. Actual admission stays in eda_admit."""
     if len(password) < 32:
         raise ValueError('Dedicated password required')
     schema = sql.Identifier(c.execute('SELECT current_schema()').fetchone()[0])
@@ -143,6 +143,66 @@ def enable_social(c, password, role='eda_identity'):
         $body$;
         REVOKE ALL ON FUNCTION {s}.eda_refresh_allowed(text,text,text) FROM PUBLIC;
         GRANT EXECUTE ON FUNCTION {s}.eda_refresh_allowed(text,text,text) TO {login};
+        CREATE TABLE IF NOT EXISTS {s}.eda_social_links (
+            profile_id uuid NOT NULL REFERENCES {s}.eda_invitations(profile_id),
+            method text NOT NULL CHECK (method IN ('google','yandex')),
+            candidate text NOT NULL UNIQUE,
+            address text NOT NULL UNIQUE,
+            created_at timestamptz NOT NULL DEFAULT now(),
+            PRIMARY KEY (profile_id,method)
+        );
+        REVOKE ALL ON {s}.eda_social_links FROM PUBLIC;
+        -- The web session table is installed independently by enable-account.
+        -- PL/pgSQL defers looking it up until the account page is used.
+        CREATE OR REPLACE FUNCTION {s}.eda_login_methods(
+            p_issuer text, session_hash bytea, expected text DEFAULT NULL,
+            method_name text DEFAULT NULL, external_id text DEFAULT NULL, mailbox text DEFAULT NULL)
+            RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
+            SET search_path = pg_catalog, pg_temp AS $body$
+        DECLARE
+            actor {s}.eda_invitations%ROWTYPE;
+        BEGIN
+            SELECT i.* INTO actor FROM {s}.eda_invitations i
+                JOIN {s}.users u ON u.id=i.profile_id
+                JOIN {s}.eda_web_sessions w ON w.user_id=u.id
+                WHERE i.issuer=p_issuer AND i.subject IS NOT NULL AND i.revoked_at IS NULL
+                    AND u.is_active AND (NOT i.owner_link OR (u.local_owner AND u.is_admin))
+                    AND w.digest=session_hash AND w.expires_at>clock_timestamp()
+                    AND w.created_at + interval '4320 hours'>clock_timestamp()
+                FOR UPDATE OF i, u, w;
+            IF NOT FOUND THEN RETURN NULL; END IF;
+            IF method_name IS NOT NULL THEN
+                IF actor.subject IS DISTINCT FROM expected OR external_id=actor.subject
+                    OR external_id IS NULL OR mailbox IS NULL OR method_name NOT IN ('google','yandex')
+                    OR external_id !~ '^social:[a-f0-9]{{64}}$'
+                    OR length(mailbox) NOT BETWEEN 3 AND 254
+                    OR EXISTS (SELECT 1 FROM {s}.eda_invitations
+                               WHERE subject=external_id OR (email=mailbox AND profile_id<>actor.profile_id))
+                THEN RETURN NULL; END IF;
+                INSERT INTO {s}.eda_social_links(profile_id,method,candidate,address)
+                    VALUES (actor.profile_id,method_name,external_id,mailbox) ON CONFLICT DO NOTHING;
+                IF NOT FOUND THEN RETURN NULL; END IF;
+            END IF;
+            RETURN jsonb_build_object('id',actor.subject,'email',actor.email,'links',
+                COALESCE((SELECT jsonb_object_agg(method,address) FROM {s}.eda_social_links
+                          WHERE profile_id=actor.profile_id),'{{}}'::jsonb));
+        END;
+        $body$;
+        REVOKE ALL ON FUNCTION {s}.eda_login_methods(text,bytea,text,text,text,text) FROM PUBLIC;
+        GRANT EXECUTE ON FUNCTION {s}.eda_login_methods(text,bytea,text,text,text,text) TO {login};
+        CREATE OR REPLACE FUNCTION {s}.eda_linked_user(
+            p_issuer text, method_name text, external_id text, mailbox text)
+            RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER
+            SET search_path = pg_catalog, pg_temp AS $body$
+            SELECT jsonb_build_object('id',i.subject,'email',i.email)
+                FROM {s}.eda_social_links l JOIN {s}.eda_invitations i USING (profile_id)
+                JOIN {s}.users u ON u.id=i.profile_id
+                WHERE l.method=method_name AND l.candidate=external_id AND l.address=mailbox
+                    AND i.issuer=p_issuer AND i.subject IS NOT NULL AND i.revoked_at IS NULL
+                    AND u.is_active AND (NOT i.owner_link OR (u.local_owner AND u.is_admin))
+        $body$;
+        REVOKE ALL ON FUNCTION {s}.eda_linked_user(text,text,text,text) FROM PUBLIC;
+        GRANT EXECUTE ON FUNCTION {s}.eda_linked_user(text,text,text,text) TO {login};
         CREATE OR REPLACE FUNCTION {s}.eda_social_allowed(provider text, address text, candidate text)
             RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
             SET search_path = pg_catalog, pg_temp AS $body$
@@ -151,6 +211,8 @@ def enable_social(c, password, role='eda_identity'):
                 WHERE i.issuer=provider AND i.email=address AND NOT i.owner_link
                     AND i.revoked_at IS NULL AND (
                         (i.subject IS NULL AND i.expires_at>now()) OR i.subject=candidate)
+                    AND NOT EXISTS (SELECT 1 FROM {s}.eda_social_links l
+                                    WHERE l.candidate=$3 OR (l.address=$2 AND l.profile_id<>i.profile_id))
                     AND NOT EXISTS (SELECT 1 FROM {s}.users u WHERE u.id=i.profile_id
                                     AND (NOT u.is_active OR u.local_owner OR u.is_admin))
             )
