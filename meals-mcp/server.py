@@ -39,6 +39,7 @@ mcp = FastMCP('meals', host=os.environ.get('MCP_HOST', '127.0.0.1'),
 
 class Ingredient(BaseModel):
     name: str = Field(min_length=1, max_length=200)
+    product_id: str | None = Field(default=None, description='Проверить ID по справочнику профиля. При пропуске определяется по названию')
     grams: str | None = Field(default=None, description='Граммы числом строкой; null если неизвестны')
     note: str = Field(default='', max_length=1000, description='Например: сырой или готовый продукт')
     nutrition: Label | Unmeasured | None = Field(default=None, description='КБЖУ ингредиента на указанную базу')
@@ -150,12 +151,15 @@ def read_meal(c, meal_id):
     row['date'] = row['date'].isoformat() if row['date'] else None
     row['updated_at'] = row['updated_at'].isoformat()
     # Older profile schemas can still serve cards until enable-data runs.
-    row['ingredients'] = c.execute("""SELECT name, grams, note, to_jsonb(i)->'nutrition' AS nutrition
+    row['ingredients'] = c.execute("""SELECT name, grams, note, to_jsonb(i)->'nutrition' AS nutrition,
+        to_jsonb(i)->>'product_id' AS product_id
         FROM meal_ingredients i WHERE meal_id=%s ORDER BY position""", (meal_id,)).fetchall()
     for item in row['ingredients']:
         item['grams'] = None if item['grams'] is None else str(item['grams'])
         if item['nutrition'] is None:
             item.pop('nutrition')
+        if item['product_id'] is None:
+            item.pop('product_id')
     return row
 
 
@@ -208,6 +212,8 @@ def save_meals(items: list[Meal], operation_key: str) -> dict:
         data['grams'] = grams(item.grams)
         for ingredient in data['ingredients']:
             ingredient['grams'] = grams(ingredient['grams'])
+            if ingredient['product_id'] is None:
+                ingredient.pop('product_id')  # Keep existing operation fingerprints.
             if ingredient['nutrition'] is None:
                 # Preserve the fingerprint of clients that predate ingredient labels.
                 ingredient.pop('nutrition')
@@ -256,8 +262,12 @@ def _prepare_nutrition(c, data, labels_ready, position):
             return
         if data['meal_id'] is not None and 'nutrition' not in data:
             old = read_meal(c, data['meal_id'])
-            if (old.get('nutrition') or {}).get('method') != 'ingredients' and all(
-                    old[key] == data[key] for key in ('name', 'grams', 'ingredients')):
+            def composition(row):
+                return [{k: v for k, v in i.items() if k != 'product_id'} for i in row['ingredients']]
+
+            if ((old.get('nutrition') or {}).get('method') != 'ingredients'
+                    and old['name'] == data['name'] and old['grams'] == data['grams']
+                    and composition(old) == composition(data)):
                 data['nutrition'] = old.get('nutrition')
 
     nutrition = data.get('nutrition') or {}
@@ -299,7 +309,11 @@ def _save(payload, operation_key):
                                  VALUES(%s,%s,%s,%s,%s,%s)''', (*values, Jsonb(ingredient['nutrition'])))
                 else:
                     c.execute('INSERT INTO meal_ingredients(meal_id,position,name,grams,note) VALUES(%s,%s,%s,%s,%s)', values)
-            items.append(read_meal(c, meal_id))
+            saved = read_meal(c, meal_id)
+            for requested, actual in zip(data.get('ingredients', []), saved['ingredients']):
+                if 'product_id' in requested and requested['product_id'] != actual.get('product_id'):
+                    raise ValueError('Название ингредиента не соответствует product_id. Проверьте справочник.')
+            items.append(saved)
         return {'items': items}
     return transaction(payload, operation_key, apply)
 

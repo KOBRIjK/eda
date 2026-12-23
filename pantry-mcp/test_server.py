@@ -190,7 +190,7 @@ class PantryTests(unittest.TestCase):
     def test_upgrade_preserves_old_retry_and_data(self):
         item = s.StockInput(name='Яйца', quantity='10', unit='pcs')
         first = self.receive()
-        payload = {'kind': 'receive', 'items': [item.model_dump(exclude={'nutrition'})], 'reason': 'сверка'}
+        payload = {'kind': 'receive', 'items': [item.model_dump(exclude={'nutrition', 'product_id'})], 'reason': 'сверка'}
         fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         with s.connect(True) as c:
             # Simulate the schema and cached result from the previous release.

@@ -328,6 +328,53 @@ def offline_signer(app, monkeypatch):
     return bearer
 
 
+def test_product_directory_upgrade_and_replay(access):
+    from eda_products import enable_products
+
+    d = access
+    d.manage('invite')
+    with psycopg.connect(d.admin) as c:
+        enable_data(c, d.oauth_role)
+    with psycopg.connect(d.login) as c:
+        guest = c.execute('SELECT eda_admit_data(%s,%s,%s)', (ISSUER, 'friend', MAIL)).fetchone()[0]
+    rice = d.p.StockInput(name='Рис  Белый', unit='g', quantity='80')
+    initial = d.p.receive_stock([rice], 'receive', 'test')['items'][0]
+    portion = dict(calories_kcal='120', protein_g='4', fat_g='4', carbs_g='17')
+    meal = d.m.Meal(name='Lunch', nutrition=portion, ingredients=[dict(name=' рис белый ', grams='50')])
+    old = d.m.save_meals([meal], 'meal')['items'][0]
+    with psycopg.connect(d.admin) as c:
+        enable_products(c, d.oauth_role)
+        enable_products(c, d.oauth_role)
+    updated = d.p.list_stock()['items'][0]
+    product = updated['product_id']
+    assert updated == dict(initial, product_id=product)
+    assert d.m.get_meal(old['id']) == dict(old, ingredients=[dict(old['ingredients'][0], product_id=product)])
+    assert d.p.receive_stock([rice], 'receive', 'test')['already_applied']
+    assert d.m.save_meals([meal], 'meal')['already_applied']
+    assert len(d.p.stock_history()['events']) == 1
+    # Auto-assignment applies even when a client omits the catalog field on a full edit.
+    edit = d.m.Meal(name=meal.name, ingredients=meal.ingredients, meal_id=old['id'], expected_revision=1)
+    assert d.m.save_meals([edit], 'edit')['items'][0]['nutrition'] == old['nutrition']
+    with as_user(guest, data_dsn=d.login):
+        assert not d.p.list_stock()['items']
+        with pytest.raises(ValueError, match='product_id'):
+            d.p.receive_stock([rice.model_copy(update={'product_id': product})], 'new', 'test')
+        other = d.p.receive_stock([rice], 'new', 'test')['items'][0]['product_id']
+        assert product != other
+        meal.ingredients[0].product_id = product
+        with pytest.raises(ValueError, match='product_id'):
+            d.m.save_meals([meal], 'new')
+        assert d.m.meals_status()['count'] == 0
+        meal.ingredients[0].product_id = other
+        assert d.m.save_meals([meal], 'new')['items'][0]['ingredients'][0]['product_id'] == other
+        with psycopg.connect(d.login) as c:
+            bind_user(c)
+            assert c.execute('SELECT product_id FROM products').fetchall() == [(other,)]
+            assert not c.execute('SELECT 1 FROM products WHERE product_id=%s', (product,)).fetchall()
+            with pytest.raises(psycopg.errors.ForeignKeyViolation):
+                c.execute('UPDATE products SET alias_of=%s', (product,))
+
+
 def test_data_permissions_and_revocation(access):
     d = access
     d.manage('invite')

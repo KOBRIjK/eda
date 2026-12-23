@@ -348,6 +348,10 @@ def main():
             elif action == 'enable-data':
                 enable_data(c)
                 result = 'data ready'
+            elif action == 'enable-products':
+                from eda_products import enable_products
+                enable_products(c, ROLE)
+                result = 'Product directory ready'
             else:
                 result = manage(c, action, input('Email: ').strip(), issuer)
     except Exception:
