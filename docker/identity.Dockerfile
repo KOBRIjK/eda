@@ -3,7 +3,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /app
 COPY docker/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
-COPY shared/eda_refresh.py identity/accounts.py identity/admin.py identity/oauth.py identity/server.py identity/social.py ./
+COPY shared/eda_refresh.py identity/accounts.py identity/admin.py identity/linking.py identity/oauth.py identity/server.py identity/social.py ./
 ENV EDA_WEB_DIR=/ui
 USER 1000:1000
 RUN --mount=type=bind,from=identity_ui,target=/ui/website/frontend/templates/identity,readonly \

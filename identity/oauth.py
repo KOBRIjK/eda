@@ -163,9 +163,7 @@ class Issuer:
             return error()
 
         def valid(resource, scope, subject, email):
-            user = self.accounts.users.get(subject)
-            known = user['email'] == email if user else (
-                subject.startswith('social:') and email not in self.accounts.emails)
+            known = self.accounts.known(dict(id=subject, email=email))
             return known and self.allowed(client, resource, set(scope.split()))
 
         result = await run_in_threadpool(self.refresh.rotate, token, client.client_id,

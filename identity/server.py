@@ -17,6 +17,7 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 from starlette.routing import Route
 
 import social
+from linking import Linking, PATH as LINKS_PATH
 from accounts import Accounts, binding, load, random_id
 from oauth import BROWSER, MAIN, FLOW_COOKIE, ISSUER, Issuer, Temporary, error, unique
 
@@ -29,7 +30,7 @@ templates = Environment(loader=FileSystemLoader(template_dir), autoescape=True, 
 # Validate the complete set at startup, before accepting login requests.
 templates.get_template('base.html')
 pages = {kind: templates.get_template(f'{kind}.html')
-         for kind in ('login', 'consent', 'unbound', 'logout', 'done', 'error')}
+         for kind in ('login', 'consent', 'unbound', 'logout', 'done', 'error', 'links')}
 
 
 def page(kind, **kwargs):
@@ -74,6 +75,7 @@ class Login:
         self.sessions = Temporary(1800)
         self.attempts = PasswordAttempts()
         self.slots = asyncio.Semaphore(2)
+        self.linking = Linking(self, page)
 
     def consent_value(self, session, expires):
         key = self.issuer.accounts.config['cookieKey'].encode()
@@ -144,20 +146,28 @@ class Login:
             return RedirectResponse(url, 303)
         if action != 'password':
             return error()
-        if self.slots.locked() or not self.attempts.reserve(
-                time.monotonic(), form.get('email', ''), ticket, request.headers.get('x-eda-client-ip', '')):
-            return HTMLResponse('Слишком много попыток. Повторите через минуту.', 429,
-                                headers={'Retry-After': '60'})
-        async with self.slots:
-            user = await run_in_threadpool(self.issuer.accounts.authenticate,
-                                           form.get('email', ''), form.get('password', ''))
+        user, limited = await self.check_password(
+            request, ticket, form.get('email', ''), form.get('password', ''))
+        if limited:
+            return limited
         if not user:
             response = page('login', flow=flow, providers=self.providers, failed=True)
             response.status_code = 401
             return response
         return self.signed_in(flow, user, RedirectResponse('/login', 303))
 
+    async def check_password(self, request, ticket, email, password):
+        if self.slots.locked() or not self.attempts.reserve(
+                time.monotonic(), email, ticket, request.headers.get('x-eda-client-ip', '')):
+            return None, HTMLResponse('Слишком много попыток. Повторите через минуту.', 429,
+                                      headers={'Retry-After': '60'})
+        async with self.slots:
+            return await run_in_threadpool(self.issuer.accounts.authenticate, email, password), None
+
     async def callback(self, request):
+        linked = await self.linking.callback(request)
+        if linked is not None:
+            return linked
         flow = self.issuer.flows.get(request.cookies.get(FLOW_COOKIE))
         provider = request.path_params['provider']
         pending = flow and flow.get('social')
@@ -213,6 +223,7 @@ def create_app(config, env=None, transport=None):
     login = Login(issuer, env, transport)
     app = Starlette(routes=[
         Route('/auth', issuer.auth),
+        Route(LINKS_PATH, login.linking.handle, methods=['GET', 'POST']),
         Route('/login', login.login, methods=['GET', 'POST']),
         Route('/login/{provider}', login.callback),
         Route('/session/end', login.logout, methods=['GET', 'POST']),
@@ -240,7 +251,7 @@ def create_app(config, env=None, transport=None):
         response.headers.update({
             'Cache-Control': 'no-store',
             # no-referrer makes browsers send Origin: null on form POSTs.
-            'Referrer-Policy': 'same-origin' if request.url.path in ('/login', '/session/end') else 'no-referrer',
+            'Referrer-Policy': 'same-origin' if request.url.path in ('/login', '/session/end', LINKS_PATH) else 'no-referrer',
             'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
             'X-Content-Type-Options': 'nosniff',
         })
