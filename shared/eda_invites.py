@@ -143,6 +143,53 @@ def enable_social(c, password, role='eda_identity'):
         $body$;
         REVOKE ALL ON FUNCTION {s}.eda_refresh_allowed(text,text,text) FROM PUBLIC;
         GRANT EXECUTE ON FUNCTION {s}.eda_refresh_allowed(text,text,text) TO {login};
+        CREATE TABLE IF NOT EXISTS {s}.eda_consents (
+            profile_id uuid NOT NULL REFERENCES {s}.eda_invitations(profile_id),
+            client_id text NOT NULL,
+            request_key bytea NOT NULL,
+            expires_at timestamptz NOT NULL,
+            CHECK (octet_length(request_key)=32 OR
+                   (request_key=''::bytea AND client_id='eda-account' AND expires_at='-infinity')),
+            PRIMARY KEY (profile_id,client_id,request_key)
+        );
+        REVOKE ALL ON {s}.eda_consents FROM PUBLIC;
+        CREATE OR REPLACE FUNCTION {s}.eda_consent(
+            provider text, candidate text, address text, client text, fingerprint bytea,
+            approve boolean, legacy_until bigint)
+            RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER
+            SET search_path = pg_catalog, pg_temp AS $body$
+        DECLARE
+            profile uuid;
+        BEGIN
+            -- The first consent precedes eda_admit. Never claim the invitation here.
+            SELECT i.profile_id INTO profile FROM {s}.eda_invitations i
+                LEFT JOIN {s}.users u ON u.id=i.profile_id
+                WHERE i.issuer=provider AND i.email=address AND i.revoked_at IS NULL
+                    AND (i.subject=candidate OR (i.subject IS NULL AND i.expires_at>now()))
+                    AND (u.id IS NULL OR u.is_active)
+                    AND (NOT i.owner_link OR (u.local_owner AND u.is_admin));
+            IF NOT FOUND THEN RETURN false; END IF;
+            IF approve THEN
+                INSERT INTO {s}.eda_consents VALUES
+                    (profile,client,fingerprint,now()+interval '4320 hours')
+                ON CONFLICT (profile_id,client_id,request_key)
+                    DO UPDATE SET expires_at=excluded.expires_at;
+            ELSIF legacy_until IS NOT NULL AND client='eda-account'
+                    AND to_timestamp(legacy_until) BETWEEN now() AND now()+interval '4320 hours'
+                    AND NOT EXISTS (SELECT 1 FROM {s}.eda_consents
+                        WHERE profile_id=profile AND client_id=client AND request_key=''::bytea) THEN
+                -- A browser can import its old consent once, never extend or revive it.
+                INSERT INTO {s}.eda_consents VALUES
+                    (profile,client,fingerprint,to_timestamp(legacy_until))
+                ON CONFLICT DO NOTHING;
+            END IF;
+            RETURN EXISTS (SELECT 1 FROM {s}.eda_consents
+                WHERE profile_id=profile AND client_id=client AND request_key=fingerprint
+                    AND expires_at>clock_timestamp());
+        END;
+        $body$;
+        REVOKE ALL ON FUNCTION {s}.eda_consent(text,text,text,text,bytea,boolean,bigint) FROM PUBLIC;
+        GRANT EXECUTE ON FUNCTION {s}.eda_consent(text,text,text,text,bytea,boolean,bigint) TO {login};
         CREATE TABLE IF NOT EXISTS {s}.eda_social_links (
             profile_id uuid NOT NULL REFERENCES {s}.eda_invitations(profile_id),
             method text NOT NULL CHECK (method IN ('google','yandex')),
@@ -329,6 +376,17 @@ def manage(c, action, email, issuer):
     return row[0] if row else 'absent'
 
 
+def revoke_consent(c, email, client):
+    # Block old cookies even when the profile has not imported one yet.
+    if client == 'eda-account':
+        c.execute("""INSERT INTO eda_consents
+                     SELECT profile_id, 'eda-account', ''::bytea, '-infinity'::timestamptz
+                     FROM eda_invitations WHERE email=%s ON CONFLICT DO NOTHING""", (email,))
+    c.execute("""UPDATE eda_consents AS g SET expires_at='-infinity'
+                 FROM eda_invitations AS i WHERE i.profile_id=g.profile_id
+                 AND i.email=%s AND g.client_id=%s""", (email, client))
+
+
 def main():
     try:
         action, = sys.argv[1:]
@@ -346,12 +404,17 @@ def main():
             elif action == 'enable-social':
                 enable_social(c, os.environ['EDA_IDENTITY_PASSWORD'])
                 result = 'Social login ready'
-            elif action == 'revoke-refresh':
+            elif action in ('revoke-refresh', 'revoke-consent'):
                 email = normalize_email(input('Email: ').strip())
                 client = input('Client ID: ').strip()
-                c.execute('DELETE FROM eda_refresh_sessions WHERE email=%s AND client_id=%s',
-                          (email, client))
-                result = 'Refresh sessions removed'
+                if action == 'revoke-refresh':
+                    c.execute('DELETE FROM eda_refresh_sessions WHERE email=%s AND client_id=%s',
+                              (email, client))
+                    result = 'Refresh sessions removed'
+                else:
+                    result = 'Consent revoked'
+                if action == 'revoke-consent' or c.execute("SELECT to_regclass('eda_consents')").fetchone()[0]:
+                    revoke_consent(c, email, client)
             elif action == 'enable-account':
                 try:
                     from website.backend.schema import enable_account

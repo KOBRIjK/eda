@@ -16,7 +16,7 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 from eda_access import DATA_SCOPE, METADATA, SCOPE, Settings, create_app
-from eda_invites import enable_data, enable_social, manage, setup
+from eda_invites import enable_data, enable_social, manage, revoke_consent, setup
 from eda_users import as_user, bind_user
 from test_users import database, migration
 
@@ -78,6 +78,59 @@ def test_limited_login_expiry_and_owner(access):
     with psycopg.connect(d.admin) as c:
         c.execute('UPDATE users SET is_active=false')
     assert d.admit(ISSUER, 'owner', owner_mail) is None
+
+
+def test_consent_lifetime_and_isolation(access):
+    d = access
+    role, password = 'consent_test_' + uuid4().hex, secrets.token_hex(24)
+    with psycopg.connect(d.admin) as c:
+        enable_social(c, password, role)
+    d.extra_roles.append(role)
+    login = make_conninfo(d.admin, user=role, password=password)
+    key = secrets.token_bytes(32)
+
+    def consent(client='eda-chatgpt', fingerprint=key, subject='friend', address=MAIL,
+                approve=False, legacy=None):
+        with psycopg.connect(login) as c:
+            return c.execute('SELECT eda_consent(%s,%s,%s,%s,%s,%s,%s)',
+                             (ISSUER, subject, address, client, fingerprint, approve, legacy)).fetchone()[0]
+
+    for dsn in (login, d.login):
+        with psycopg.connect(dsn) as c, pytest.raises(psycopg.errors.InsufficientPrivilege):
+            c.execute('SELECT * FROM eda_consents')
+    with psycopg.connect(d.login) as c, pytest.raises(psycopg.errors.InsufficientPrivilege):
+        c.execute('SELECT eda_consent(NULL,NULL,NULL,NULL,NULL,false,NULL)')
+    assert not consent(approve=True)
+    d.manage('invite')
+    assert not consent()
+    assert consent(approve=True) and d.manage('status') == 'pending'
+    assert d.admit(ISSUER, 'friend', MAIL)
+    assert consent() and not consent(subject='other') and not consent(fingerprint=secrets.token_bytes(32))
+    d.manage('invite', 'other@example.invalid')
+    assert not consent(address='other@example.invalid')
+    with psycopg.connect(d.admin) as c:
+        enable_social(c, password, role)
+        assert c.execute("SELECT expires_at BETWEEN now()+interval '4319 hours' "
+                         "AND now()+interval '4320 hours' FROM eda_consents").fetchone()[0]
+        c.execute("UPDATE eda_consents SET expires_at=now()")
+    assert not consent()
+    with ThreadPoolExecutor(2) as pool:
+        assert all(pool.map(lambda _: consent(approve=True), range(2)))
+    assert consent()
+    legacy = int(time.time()) + 600
+    assert not consent('lavka', legacy=legacy)
+    assert not consent('eda-account', legacy=legacy - 900)
+    assert consent('eda-account', legacy=legacy)
+    assert consent('eda-account', legacy=legacy + 100)
+    with psycopg.connect(d.admin) as c:
+        assert c.execute("""SELECT expires_at=to_timestamp(%s)
+                            FROM eda_consents WHERE client_id='eda-account'""", (legacy,)).fetchone()[0]
+        revoke_consent(c, MAIL, 'eda-account')
+    assert not consent('eda-account', legacy=legacy)
+    assert not consent('eda-account', fingerprint=secrets.token_bytes(32), legacy=legacy)
+    assert consent() and consent('eda-account', approve=True)
+    d.manage('revoke')
+    assert not consent() and not consent(approve=True)
 
 
 def test_refresh_rotation(access, monkeypatch):

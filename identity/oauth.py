@@ -129,6 +129,8 @@ class Issuer:
         grant = Grant(self, resource)
         response = await AuthorizationHandler(grant).handle(request)
         if grant.flow:
+            if 'consent' in q.get('prompt', '').split():
+                self.flows.get(grant.flow)['prompt_consent'] = True
             response.set_cookie(FLOW_COOKIE, grant.flow, secure=True, httponly=True,
                                 samesite='lax', max_age=600)
         return response

@@ -75,6 +75,16 @@ class Accounts:
             return local['email'] == user['email']
         return user['id'].startswith('social:') and user['email'] not in self.emails
 
+    def consent_key(self, issuer, subject, email, client, redirect, resource, scopes):
+        context = ['consent-v2', issuer, subject, email, client, redirect, resource, sorted(set(scopes))]
+        message = json.dumps(context, separators=(',', ':')).encode()
+        return hmac.digest(self.config['cookieKey'].encode(), message, 'sha256')
+
+    def consent(self, password, issuer, subject, email, client, key, approve, legacy_until):
+        with self.connect(password) as c:
+            return c.execute('SELECT public.eda_consent(%s,%s,%s,%s,%s,%s,%s)',
+                             (issuer, subject, email, client, key, approve, legacy_until)).fetchone()[0]
+
     def methods(self, password, issuer, session_hash, expected=None, pending=None):
         with self.connect(password) as c:
             if pending:
