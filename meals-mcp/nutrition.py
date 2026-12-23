@@ -127,8 +127,9 @@ def resolve(c, ingredients, meal_id):
         if label.get('unit') == 'g':
             previous[key].append(label)
     if c.execute("SELECT to_regclass(format('%I.stock', current_schema())) AS name").fetchone()['name']:
-        rows = c.execute("""SELECT name, nutrition FROM stock WHERE unit='g' AND name=ANY(%s)
-                            AND nutrition IS NOT NULL ORDER BY id""", (list(names),))
+        rows = c.execute("""SELECT name, nutrition FROM stock WHERE name=ANY(%s)
+                            AND nutrition IS NOT NULL AND COALESCE(nutrition->>'unit', unit)='g'
+                            ORDER BY id""", (list(names),))
         for row in rows:
             if row['nutrition']:
                 try:

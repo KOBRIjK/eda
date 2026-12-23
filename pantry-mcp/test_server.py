@@ -120,7 +120,7 @@ class PantryTests(unittest.TestCase):
         self.assertEqual(s.calculate_stock_nutrition(item['id'], '2')['portion_nutrition']['calories_kcal'], '160.000000')
         self.assertEqual(s.calculate_stock_nutrition(item['id'], '0')['portion_nutrition']['protein_g'], '0.000000')
         extreme = s.Nutrition(basis_quantity='0.000001', calories_kcal='1000000000', source='тест')
-        self.assertEqual(s.scaled_nutrition(extreme.model_dump(), '1000000000')['calories_kcal'],
+        self.assertEqual(s.scaled_nutrition(extreme.model_dump(), '1000000000', 'g')['calories_kcal'],
                          '1000000000000000000000000.000000')
         for field in ('basis_quantity', 'calories_kcal', 'protein_g', 'fat_g', 'carbs_g'):
             for value in ('NaN', 'Infinity', '-1', '0.0000001', '1000000001'):
@@ -138,6 +138,54 @@ class PantryTests(unittest.TestCase):
                 return False
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
             self.assertEqual(sum(pool.map(update, ['edit-one', 'edit-two'])), 1)
+
+    def test_gram_label_preserves_count_and_does_not_scale_other_units(self):
+        labels = dict(basis_quantity='100', calories_kcal='89', protein_g='1.1',
+                      fat_g='0.3', carbs_g='23', source='label')
+        # Backwards compatibility includes the nested receive_stock fingerprint.
+        original = s.Nutrition(**labels)
+        self.assertEqual(original.model_dump(), labels)
+        self.assertEqual(s.StockInput(name='A', unit='g', nutrition=original).model_dump()['nutrition'], labels)
+        label = s.Nutrition(**labels, unit='g', estimated=True)
+        counted = self.receive('4')['items'][0]
+        result = s.set_stock_nutrition(counted['id'], label, 1, 'grams', 'label')['items'][0]
+        self.assertEqual((result['quantity'], result['unit'], result['revision']), ('4', 'pcs', 2))
+        self.assertEqual(result['nutrition'], dict(labels, unit='g', estimated=True))
+        self.assertIsNone(result['remaining_nutrition'])
+        self.assertIsNone(s.calculate_stock_nutrition(counted['id'], '1')['portion_nutrition'])
+        self.assertTrue(s.set_stock_nutrition(counted['id'], label, 1, 'grams', 'label')['already_applied'])
+        event = s.stock_history(counted['id'])['events'][0]
+        self.assertEqual(event['after_nutrition'], result['nutrition'])
+        self.assertEqual(event['before_quantity'], event['after_quantity'])
+        for unit in ('g', 'ml', 'pack'):
+            item = s.StockInput(name='B', unit=unit, quantity='50', nutrition=label)
+            saved = s.receive_stock([item], unit, 'label')['items'][0]
+            remaining = saved['remaining_nutrition']
+            if unit == 'g':
+                self.assertEqual(remaining['calories_kcal'], '44.500000')
+            else:
+                self.assertIsNone(remaining)
+            self.assertEqual(s.calculate_stock_nutrition(saved['id'], '50')['portion_nutrition'], remaining)
+
+    def test_batch_nutrition_rolls_back_on_stale_revision(self):
+        first, second = s.receive_stock([s.StockInput(name=name, quantity='4', unit='pcs')
+                                         for name in ('A', 'B')], 'seed', 'test')['items']
+        label = s.Nutrition(basis_quantity='100', unit='g', source='label', calories_kcal='100',
+                            protein_g='4', fat_g='0', carbs_g='21')
+
+        def save(revision):
+            def apply(c):
+                return [s.update_nutrition(c, row['id'], label, rev, 'batch', 'test')
+                        for row, rev in ((first, 1), (second, revision))]
+            return s.transaction('batch', {'label': label.model_dump(), 'revision': revision}, apply)
+
+        with self.assertRaises(ValueError):
+            save(2)
+        self.assertEqual(s.list_stock()['items'], [first, second])
+        self.assertEqual(len(s.stock_history()['events']), 2)
+        self.assertEqual(len(save(1)['items']), 2)
+        self.assertTrue(save(1)['already_applied'])
+        self.assertEqual(len(s.stock_history()['events']), 4)
 
     def test_upgrade_preserves_old_retry_and_data(self):
         item = s.StockInput(name='Яйца', quantity='10', unit='pcs')

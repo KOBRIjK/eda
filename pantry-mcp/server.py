@@ -17,7 +17,7 @@ from typing import Literal
 from uuid import uuid4
 
 from mcp.server.fastmcp import FastMCP
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_serializer
 
 DATABASE_URL = os.environ.get('EDA_DATABASE_URL', '')
 SCHEMA = os.environ.get('PANTRY_SCHEMA', 'public')
@@ -32,7 +32,9 @@ INSTRUCTIONS = """Домашние запасы пользователя. Это
 Если ID нет, нужен устойчивый ключ по дате/приёму пищи/продукту/порции; неоднозначность уточняй.
 Одинаковый ключ с теми же параметрами безопасно повторяется; иной payload с тем же ключом запрещён.
 Не конвертируй граммы в штуки/упаковки без известной массы. Для блюд уточняй ингредиенты.
-КБЖУ сохраняй в nutrition с источником и basis_quantity в единицах партии; неизвестные значения — null.
+КБЖУ сохраняй в nutrition с источником и basis_quantity. Без nutrition.unit база в единицах партии.
+Для этикетки на 100 г у партии в штуках или мл передавай nutrition.unit='g', basis_quantity='100'.
+Справочные оценки отмечай estimated=true. Не заменяй неизвестные значения нулями.
 Не угадывай КБЖУ. Для готового блюда используй известный выход после приготовления.
 set_stock_nutrition требует актуальную revision. calculate_stock_nutrition только считает, не списывает.
 Для исправления абсолютного остатка используй set с актуальной revision из list_stock.
@@ -94,12 +96,25 @@ def prepare_schema(c):
 
 
 class Nutrition(BaseModel):
-    basis_quantity: str = Field(description='Положительное количество в единицах партии, например 100 для партии в g')
+    basis_quantity: str = Field(description='Положительная база КБЖУ, например 100 для этикетки на 100 г')
+    unit: Literal['g', 'ml', 'pcs', 'pack'] | None = Field(
+        default=None, description='Единица базы КБЖУ. По умолчанию единица партии. Для 100 г укажите g.')
+    estimated: bool = Field(default=False, description='Справочная оценка')
     calories_kcal: str | None = None
     protein_g: str | None = None
     fat_g: str | None = None
     carbs_g: str | None = None
     source: str = Field(min_length=1, max_length=2000, description='Источник: этикетка, FatSecret или расчёт рецепта с известным выходом')
+
+    @model_serializer(mode='wrap')
+    def serialize(self, handler):
+        # Preserve stored labels and operation fingerprints from before explicit units.
+        data = handler(self)
+        if self.unit is None:
+            data.pop('unit', None)
+        if not self.estimated:
+            data.pop('estimated', None)
+        return data
 
     @field_validator('basis_quantity', 'calories_kcal', 'protein_g', 'fat_g', 'carbs_g')
     @classmethod
@@ -158,12 +173,12 @@ def row_dict(row):
     d = dict(row)
     d.pop('user_id', None)
     d['external_ids'] = json.loads(d['external_ids'])
-    d['remaining_nutrition'] = scaled_nutrition(d.get('nutrition'), d['quantity'])
+    d['remaining_nutrition'] = scaled_nutrition(d.get('nutrition'), d['quantity'], d['unit'])
     return d
 
 
-def scaled_nutrition(nutrition, quantity):
-    if nutrition is None or quantity is None:
+def scaled_nutrition(nutrition, quantity, unit):
+    if nutrition is None or quantity is None or nutrition.get('unit', unit) != unit:
         return None
     with localcontext() as context:
         context.prec = 40
@@ -187,7 +202,7 @@ def pantry_status() -> dict:
 
 @mcp.tool()
 def list_stock(query: str = '', include_empty: bool = False) -> dict:
-    """Остатки, revision, nutrition (КБЖУ на basis_quantity единиц партии), remaining_nutrition (КБЖУ остатка). Неизвестные данные — null. Поиск без учёта регистра."""
+    """Остатки, revision, nutrition (КБЖУ на basis_quantity в nutrition.unit или единицах партии). При разных единицах КБЖУ остатка remaining_nutrition равны null. Поиск без учёта регистра."""
     with connect() as c:
         rows = c.execute('SELECT * FROM stock ORDER BY expires_on IS NULL, expires_on, name, id').fetchall()
         items = [row_dict(r) for r in rows if (include_empty or r['quantity'] is None or Decimal(r['quantity']) > 0)
@@ -225,38 +240,47 @@ def receive_stock(items: list[StockInput], operation_key: str, reason: str) -> d
     return transaction(operation_key, {'kind': 'receive', 'items': payload_items, 'reason': reason}, apply)
 
 
-@mcp.tool()
-def set_stock_nutrition(stock_id: str, nutrition: Nutrition | None, expected_revision: int,
-                        operation_key: str, reason: str) -> dict:
-    """Задать или исправить КБЖУ партии; null удаляет КБЖУ. База в единицах партии. Нужна revision из list_stock. Изменение сохраняется в истории, повтор защищён operation_key."""
+def update_nutrition(c, stock_id, nutrition, expected_revision, operation_key, reason):
+    """Write one label and its event inside the caller's pantry transaction."""
     if not reason.strip():
         raise ValueError('Нужна причина')
     value = None if nutrition is None else nutrition.model_dump()
+    row = c.execute('SELECT * FROM stock WHERE id=%s FOR UPDATE', (stock_id,)).fetchone()
+    if row is None:
+        raise ValueError('Партия не найдена: ' + stock_id)
+    if row['revision'] != expected_revision:
+        raise ValueError('Партия уже изменилась. Перечитайте list_stock.')
+    updated = c.execute('''UPDATE stock SET nutrition=%s,revision=revision+1,updated_at=%s
+                           WHERE id=%s RETURNING *''', (Jsonb(value), now(), stock_id)).fetchone()
+    c.execute('''INSERT INTO events(operation_key,stock_id,action,before_quantity,after_quantity,reason,
+                 created_at,before_nutrition,after_nutrition) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)''',
+              (operation_key, stock_id, 'nutrition', row['quantity'], row['quantity'], reason, now(),
+               Jsonb(row['nutrition']), Jsonb(value)))
+    return row_dict(updated)
+
+
+@mcp.tool()
+def set_stock_nutrition(stock_id: str, nutrition: Nutrition | None, expected_revision: int,
+                        operation_key: str, reason: str) -> dict:
+    """Задать или исправить КБЖУ партии. Для этикетки на 100 г укажи nutrition.unit=g и basis_quantity=100 независимо от единицы остатка. Без unit база в единицах партии. Нужна revision из list_stock. null удаляет КБЖУ. Изменение сохраняется в истории, повтор защищён operation_key."""
     def apply(c):
-        row = c.execute('SELECT * FROM stock WHERE id=%s', (stock_id,)).fetchone()
-        if row is None:
-            raise ValueError('Партия не найдена: ' + stock_id)
-        if row['revision'] != expected_revision:
-            raise ValueError('Партия уже изменилась. Перечитайте list_stock.')
-        c.execute('UPDATE stock SET nutrition=%s,revision=revision+1,updated_at=%s WHERE id=%s',
-                  (Jsonb(value), now(), stock_id))
-        c.execute('INSERT INTO events(operation_key,stock_id,action,before_quantity,after_quantity,reason,created_at,before_nutrition,after_nutrition) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)',
-                  (operation_key, stock_id, 'nutrition', row['quantity'], row['quantity'], reason, now(), Jsonb(row['nutrition']), Jsonb(value)))
-        return [row_dict(c.execute('SELECT * FROM stock WHERE id=%s', (stock_id,)).fetchone())]
+        return [update_nutrition(c, stock_id, nutrition, expected_revision, operation_key, reason)]
+
+    value = None if nutrition is None else nutrition.model_dump()
     return transaction(operation_key, {'kind': 'nutrition', 'stock_id': stock_id, 'nutrition': value,
                                        'expected_revision': expected_revision, 'reason': reason}, apply)
 
 
 @mcp.tool()
 def calculate_stock_nutrition(stock_id: str, quantity: str) -> dict:
-    """Рассчитать КБЖУ порции в единицах партии (g/ml/pcs/pack), без списания. Не переводит упаковки в граммы. Неизвестное КБЖУ — null; расчёт округляется до 6 знаков."""
+    """Рассчитать КБЖУ порции в единицах партии без списания. Если единица nutrition отличается, результат null. Пересчёта между единицами нет. Округление до 6 знаков."""
     qty = amount(quantity)
     with connect() as c:
         row = c.execute('SELECT * FROM stock WHERE id=%s', (stock_id,)).fetchone()
         if row is None:
             raise ValueError('Партия не найдена: ' + stock_id)
         return {'stock_id': stock_id, 'revision': row['revision'], 'quantity': qty, 'unit': row['unit'],
-                'nutrition': row['nutrition'], 'portion_nutrition': scaled_nutrition(row['nutrition'], qty)}
+                'nutrition': row['nutrition'], 'portion_nutrition': scaled_nutrition(row['nutrition'], qty, row['unit'])}
 
 
 @mcp.tool()
