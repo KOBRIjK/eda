@@ -9,6 +9,9 @@ from psycopg import sql
 import pytest
 
 
+LABEL = dict(calories_kcal='120', protein_g='10', fat_g='4', carbs_g='11', source='label')
+
+
 @pytest.fixture
 def service():
     spec = importlib.util.spec_from_file_location('meals_server', '/app/meals/server.py')
@@ -27,7 +30,7 @@ def service():
 
 def test_persistence_retry_and_search(service):
     s = service
-    meal = s.Meal(name='Каша', grams='250.5', date='2026-12-05', meal='Завтрак',
+    meal = s.Meal(name='Каша', grams='250.5', date='2026-12-05', meal='Завтрак', nutrition=LABEL,
                   ingredients=[s.Ingredient(name='Крупа', grams='50'), s.Ingredient(name='Вода')])
     first = s.save_meals([meal], 'one')
     saved = first['items'][0]
@@ -44,11 +47,12 @@ def test_persistence_retry_and_search(service):
 
 def test_atomic_update_and_revision(service):
     s = service
-    original = s.save_meals([s.Meal(name='Суп', ingredients=[s.Ingredient(name='Вода')])], 'create')['items'][0]
+    original = s.save_meals([s.Meal(name='Суп', nutrition=LABEL,
+                                   ingredients=[s.Ingredient(name='Вода')])], 'create')['items'][0]
     update = s.Meal(name='Суп новый', meal_id=original['id'], expected_revision=1,
-                    ingredients=[s.Ingredient(name='Картофель', grams='120')])
-    missing = s.Meal(name='Нет', meal_id='missing', expected_revision=1)
-    with pytest.raises(ValueError):
+                    ingredients=[s.Ingredient(name='Картофель', grams='120', nutrition=LABEL)])
+    missing = s.Meal(name='Нет', meal_id='missing', expected_revision=1, nutrition=LABEL)
+    with pytest.raises(ValueError, match='не найдено'):
         s.save_meals([update, missing], 'fail')
     assert s.get_meal(original['id']) == original
     with s.connect() as c:
@@ -69,7 +73,7 @@ def test_atomic_update_and_revision(service):
 def test_concurrent_retry(service):
     s = service
     def save(_):
-        return s.save_meals([s.Meal(name='Омлет')], 'same')
+        return s.save_meals([s.Meal(name='Омлет', nutrition=LABEL)], 'same')
     with ThreadPoolExecutor(2) as pool:
         results = list(pool.map(save, range(2)))
     assert results[0]['items'] == results[1]['items']
@@ -101,23 +105,48 @@ def test_upgrade_preserves_old_meal_and_operation(service):
         c.execute('ALTER TABLE meal_ingredients DROP COLUMN nutrition')
     original = s.Meal(name='Суп', grams='350', note='Варить 15 минут.',
                       ingredients=[s.Ingredient(name='Рис', grams='25')])
-    old = s.save_meals([original], 'legacy')['items'][0]
+
+    def legacy_insert(c):
+        c.execute("INSERT INTO meals(id,name,grams,meal,note) VALUES ('old','Суп',350,'',%s)", (original.note,))
+        c.execute("INSERT INTO meal_ingredients(meal_id,position,name,grams,note) VALUES ('old',0,'Рис',25,'')")
+        return {'items': [s.read_meal(c, 'old')]}
+
+    payload = original.payload()
+    payload['ingredients'][0].pop('nutrition')
+    old = s.transaction([payload], 'legacy', legacy_insert)['items'][0]
     assert 'status' not in old
+    with pytest.raises(ValueError, match='схему'):
+        s.save_meals([original], 'before-upgrade')
     s.initialize()
     s.initialize()
     assert s.get_meal(old['id']) == dict(old, status='planned', recipe='', nutrition=None)
     replay = s.save_meals([original], 'legacy')
     assert replay['already_applied'] and replay['items'] == [old]
+    with pytest.raises(ValueError, match='КБЖУ'):
+        s.save_meals([original], 'after-upgrade')
+    edited = s.update_meal_card('old', 1, s.MealDetails(status='cooked', recipe='Варить'), 'cook')['items'][0]
+    assert edited['nutrition'] is None and edited['status'] == 'cooked' and edited['recipe'] == 'Варить'
+
+
+def test_partial_legacy_total_replays_without_allowing_new_writes(service):
+    s = service
+    meal = s.Meal(name='A', nutrition=dict(calories_kcal='125'))
+    legacy = dict(id='old', name='A', nutrition=meal.payload()['nutrition'])
+    s.transaction([meal.payload()], 'legacy', lambda c: {'items': [legacy]})
+    replay = s.save_meals([meal], 'legacy')
+    assert replay['already_applied'] and replay['items'] == [legacy]
+    with pytest.raises(ValueError, match='КБЖУ'):
+        s.save_meals([meal], 'new')
 
 
 def test_meal_card_edits_and_replay(service):
     s = service
     meal = s.Meal(name='Каша', date='2026-12-17', meal='Завтрак', grams='320', note='Заметка',
                   ingredients=[s.Ingredient(name='Вода'), s.Ingredient(name='Овёс', grams='55')],
-                  recipe='Добавить воду.\nВарить.', nutrition=dict(calories_kcal='200', fat_g='0'))
+                  recipe='Добавить воду.\nВарить.', nutrition=dict(LABEL, fat_g='0'))
     first = s.save_meals([meal], 'new')['items'][0]
     mid = first['id']
-    assert first['nutrition']['fat_g'] == '0' and first['nutrition']['carbs_g'] is None
+    assert first['nutrition']['fat_g'] == '0' and first['nutrition']['carbs_g'] == '11'
     assert first['status'] == 'planned'
     cooked = s.MealDetails(status='cooked')
     eaten = s.MealDetails(status='eaten')
@@ -129,14 +158,17 @@ def test_meal_card_edits_and_replay(service):
     with pytest.raises(ValueError, match='устарела'):
         s.update_meal_card(mid, 1, eaten, 'stale')
     assert s.get_meal(mid) == edited
-    replacement = s.Meal(name=meal.name, ingredients=meal.ingredients, meal_id=mid, expected_revision=2)
+    replacement = s.Meal(name=meal.name, grams=meal.grams, ingredients=meal.ingredients,
+                         meal_id=mid, expected_revision=2)
     after = s.save_meals([replacement], 'replace')['items'][0]
     assert after['status'] == 'cooked' and after['recipe'] == meal.recipe
     assert after['nutrition'] == first['nutrition']
     s.update_meal_card(mid, 3, eaten, 'eat')
     assert s.list_meals()['items'][0]['status'] == 'eaten'
-    s.update_meal_card(mid, 4, s.MealDetails(status='planned', nutrition=None), 'correct')
-    assert s.get_meal(mid)['nutrition'] is None and s.get_meal(mid)['status'] == 'planned'
+    for nutrition in (None, dict(fat_g='0')):
+        with pytest.raises(ValueError, match='КБЖУ'):
+            s.update_meal_card(mid, 4, s.MealDetails(status='planned', nutrition=nutrition), 'correct')
+    assert s.get_meal(mid)['nutrition'] == first['nutrition'] and s.get_meal(mid)['status'] == 'eaten'
 
 
 @pytest.mark.parametrize('bad', [
@@ -148,7 +180,31 @@ def test_invalid_card(service, bad):
         service.Meal(name='Каша', **bad)
 
 
-LABEL = dict(calories_kcal='120', protein_g='10', fat_g='4', carbs_g='11', source='label')
+@pytest.mark.parametrize('nutrition', [None, *(dict(LABEL, **{key: None}) for key in
+                                              ('calories_kcal', 'protein_g', 'fat_g', 'carbs_g'))])
+def test_incomplete_portion_rolls_back_whole_batch(service, nutrition):
+    s = service
+    good = s.Meal(name='A', nutrition=LABEL)
+    bad = s.Meal(name='B', nutrition=nutrition, note='120 ккал, Б 10 г, Ж 4 г, У 11 г')
+    with pytest.raises(ValueError, match='№2.*КБЖУ'):
+        s.save_meals([good, bad], 'batch')
+    assert s.meals_status()['count'] == 0
+    assert len(s.save_meals([good, good], 'batch')['items']) == 2
+
+
+def test_manual_portion_must_match_unchanged_meal(service):
+    s = service
+    meal = s.Meal(name='A', grams='250', nutrition=LABEL,
+                  ingredients=[dict(name='X', grams='50', nutrition=LABEL), dict(name='Y')])
+    first = s.save_meals([meal], 'manual')['items'][0]
+    assert first['nutrition'] == LABEL
+    update = dict(name='A', grams='250', ingredients=meal.ingredients, meal_id=first['id'], expected_revision=1)
+    for change in (dict(grams='300'), dict(ingredients=[]), dict(name='B'), dict(nutrition=None)):
+        with pytest.raises(ValueError, match='КБЖУ'):
+            s.save_meals([s.Meal(**(update | change))], 'edit')
+    assert s.get_meal(first['id']) == first
+    updated = s.Meal(**update, nutrition=dict(LABEL, protein_g='0'))
+    assert s.save_meals([updated], 'edit')['items'][0]['nutrition']['protein_g'] == '0'
 
 
 def test_ingredients_recalculate_and_replace_old_values(service):
@@ -170,11 +226,14 @@ def test_ingredients_recalculate_and_replace_old_values(service):
     assert s.save_meals([revised], 'change')['already_applied']
     revised.expected_revision = 2
     revised.ingredients[0].grams = None
-    assert s.save_meals([revised], 'unknown')['items'][0]['nutrition'] is None
+    with pytest.raises(ValueError, match='КБЖУ'):
+        s.save_meals([revised], 'unknown')
+    assert s.get_meal(mid) == changed
     other = s.Meal(name='Copy', ingredients=[dict(name='A', grams='10')])
     assert s.save_meals([other], 'reuse')['items'][0]['nutrition']['protein_g'] == '1.0'
     other.ingredients[0].note = 'other preparation'
-    assert s.save_meals([other], 'different')['items'][0]['nutrition'] is None
+    with pytest.raises(ValueError, match='КБЖУ'):
+        s.save_meals([other], 'different')
 
 
 def test_units_round_once_and_exclusions(service):
@@ -189,7 +248,8 @@ def test_units_round_once_and_exclusions(service):
     assert result['nutrition']['calories_kcal'] == '360.0'
     assert result['nutrition']['estimated'] and result['ingredients'][1]['grams'] is None
     new = s.Meal(name='N', ingredients=[dict(name='B')])
-    assert s.save_meals([new], 'no-quantity')['items'][0]['nutrition'] is None
+    with pytest.raises(ValueError, match='КБЖУ'):
+        s.save_meals([new], 'no-quantity')
     for bad in [dict(LABEL, basis_quantity='0'), dict(LABEL, unit='ml'),
                 dict(LABEL, quantity='1'), dict(LABEL, carbs_g=None),
                 dict(LABEL, unit='pcs', quantity='1'), dict(exclude_reason='pinch')]:
@@ -201,8 +261,13 @@ def test_backfill_versions_atomicity_and_retry(service, monkeypatch):
     from meals import backfill
     s = service
     monkeypatch.setattr(backfill, 'server', s)
-    m = s.Meal(name='M', recipe='Mix', status='cooked', ingredients=[dict(name='A', grams='50')])
-    rows = s.save_meals([m, m], 'create')['items']
+    with s.connect(True) as c:
+        for mid in ('legacy-1', 'legacy-2'):
+            c.execute("""INSERT INTO meals(id,name,meal,note,recipe,status)
+                         VALUES (%s,'M','','','Mix','cooked')""", (mid,))
+            c.execute("""INSERT INTO meal_ingredients(meal_id,position,name,grams,note)
+                         VALUES (%s,0,'A',50,'')""", (mid,))
+        rows = [s.read_meal(c, mid) for mid in ('legacy-1', 'legacy-2')]
     selection = {row['id']: dict(revision=1, totals=['60', '5', '2', '5.5']) for row in rows}
     plan = backfill.Plan(operation_key='fill', meals=selection, labels={'A': dict(LABEL, estimated=True)})
     assert backfill.run(plan, 'check') == dict(meals=2, ingredients=2, estimated=2)

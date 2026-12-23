@@ -409,6 +409,8 @@ def test_authenticated_pantry_and_meals(access, monkeypatch):
             item = (await call(headers, 'receive_stock', **args))['items'][0]
             assert (await call(headers, 'receive_stock', **args))['already_applied']
             meal = {'name': label, 'ingredients': [{'name': label, 'grams': '5'}]}
+            await call(headers, 'save_meals', fail=True, items=[meal], operation_key='same')
+            meal['nutrition'] = dict(calories_kcal='8', protein_g='0', fat_g='0', carbs_g='2')
             saved = await call(headers, 'save_meals', items=[meal], operation_key='same')
             return item['id'], saved['items'][0]['id']
 

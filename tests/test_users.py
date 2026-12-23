@@ -138,25 +138,31 @@ def test_ingredient_labels_respect_profile_and_ambiguous_lots(db):
         assert row['nutrition']['calories_kcal'] == '75.0'
         assert p.list_stock()['items'] == before
     with as_user(db.b):
-        assert m.save_meals([meal], 'one')['items'][0]['nutrition'] is None
+        with pytest.raises(ValueError, match='КБЖУ'):
+            m.save_meals([meal], 'one')
+        assert m.meals_status()['count'] == 0
     with as_user(db.a):
         other = p.StockInput(name='grain', unit='g', nutrition=dict(label, calories_kcal='140'))
         p.receive_stock([other], 'two', 'test')
-        assert m.save_meals([meal], 'two')['items'][0]['nutrition'] is None
+        with pytest.raises(ValueError, match='КБЖУ'):
+            m.save_meals([meal], 'two')
+        assert m.list_meals()['items'] == [row]
 
 
 def test_meals_and_ingredients(db):
     m = db.m
+    portion = dict(calories_kcal='40', protein_g='10', fat_g='0', carbs_g='0')
     with as_user(db.a):
-        a = m.save_meals([m.Meal(name='A', ingredients=[m.Ingredient(name='x')])], 'same')['items'][0]
+        first = m.Meal(name='A', nutrition=portion, ingredients=[m.Ingredient(name='x')])
+        a = m.save_meals([first], 'same')['items'][0]
         assert 'user_id' not in a
     with as_user(db.b):
         assert m.list_meals()['total'] == 0
         with pytest.raises(ValueError):
             m.get_meal(a['id'])
         with pytest.raises(ValueError):
-            m.save_meals([m.Meal(name='B', meal_id=a['id'], expected_revision=1)], 'edit')
-        b = m.save_meals([m.Meal(name='B')], 'same')['items'][0]
+            m.save_meals([m.Meal(name='B', nutrition=portion, meal_id=a['id'], expected_revision=1)], 'edit')
+        b = m.save_meals([m.Meal(name='B', nutrition=portion)], 'same')['items'][0]
         assert m.list_meals()['items'] == [b]
         with psycopg.connect(db.runtime) as c, pytest.raises(psycopg.errors.ForeignKeyViolation):
             bind_user(c)
@@ -213,7 +219,8 @@ def test_transfer_and_restart(database, monkeypatch):
     first = d.p.receive_stock(inputs, 'batch', 'test')
     key = first['items'][1]['id']
     d.p.change_stock([d.p.StockChange(stock_id=key, action='consume', quantity='5')], 'use', 'test')
-    meals = [d.m.Meal(name='Lunch', ingredients=[d.m.Ingredient(name='A', grams='12')])]
+    label = dict(calories_kcal='40', protein_g='10', fat_g='0', carbs_g='0', source='label')
+    meals = [d.m.Meal(name='Lunch', ingredients=[d.m.Ingredient(name='A', grams='12', nutrition=label)])]
     meal = d.m.save_meals(meals, 'batch')['items'][0]
     state = {'source': 'fixture'}
     eda_state.save_state('test_setting', state)
