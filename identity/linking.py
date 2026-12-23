@@ -1,4 +1,4 @@
-"""Add a login to a live web session, independently of any OAuth client grant."""
+"""Manage social logins from a live web session, independently of OAuth client grants."""
 import hashlib
 import hmac
 import time
@@ -27,6 +27,13 @@ def session_hash(request):
     # Account.sign_in issues a UUID, a dot and a 32-byte URL-safe secret.
     if sid and sid.isascii() and len(sid) == 36 + 1 + 43:
         return hashlib.sha256(sid.encode()).digest()
+
+
+def primary_method(account):
+    # Only the original, provider-verified invitation address identifies the
+    # reserved slot. Authentication always checks the provider subject as well.
+    if account['id'].startswith('social:'):
+        return 'yandex' if account['email'].rsplit('@', 1)[-1] in social.YANDEX_DOMAINS else 'google'
 
 
 class Linking:
@@ -70,13 +77,28 @@ class Linking:
             ticket = self.tickets.put(flow)
         else:
             ticket = request.cookies[TICKET]
+        pending = flow.get('pending')
+        if pending and pending['previous'] != account['versions'].get(pending['name']):
+            flow.pop('pending')
+            flow['error'] = EXPIRED
         response = self.page('links', account=account, providers=list(self.login.providers),
                              password=account['id'] in self.accounts.users,
-                             primary=flow.get('primary'), verified='primary' in flow,
+                             primary=primary_method(account),
                              pending=flow.get('pending'), csrf=flow['csrf'],
                              error=flow.pop('error', None), notice=flow.pop('notice', None))
         response.set_cookie(TICKET, ticket, max_age=TTL, secure=True, httponly=True, samesite='lax')
         return response
+
+    async def save(self, flow, link):
+        try:
+            saved = await self.profile(flow['session'], flow['id'], link)
+        except psycopg.Error:
+            return self.failure(UNAVAILABLE, 503)
+        if saved:
+            flow['notice'] = 'Готово. Теперь можно входить через ' + link['email'] + '.'
+        else:
+            flow['error'] = CONFLICT
+        return RedirectResponse(PATH, 303)
 
     async def submit(self, request, account):
         form = await request.form()
@@ -84,37 +106,45 @@ class Linking:
         if (not flow or not unique(form) or flow['id'] != account['id']
                 or not hmac.compare_digest(form.get('uid', '').encode(), flow['csrf'].encode())):
             return self.failure(EXPIRED)
-        # Consume the form before any I/O. Old tabs cannot confirm a different account.
+        # Consume the form before any I/O. Old tabs cannot replace a different account.
         flow['csrf'] = random_id()
         flow.pop('social', None)
-        action = form.get('action')
+        action = form.get('action', '')
         pending = flow.pop('pending', None)
         if pending:
-            if action == 'allow' and 'primary' in flow and pending['name'] not in account['links']:
-                if await self.profile(flow['session'], account['id'], pending):
-                    flow['notice'] = 'Готово. Теперь можно входить через ' + pending['email'] + '.'
-                else:
-                    flow['error'] = CONFLICT
-            elif action != 'cancel':
+            if action == 'cancel':
+                return RedirectResponse(PATH, 303)
+            if (action != 'allow' or account['id'] not in self.accounts.users
+                    or not account['links'].get(pending['name'])
+                    or pending['previous'] != account['versions'].get(pending['name'])):
                 return self.failure(EXPIRED)
-            return RedirectResponse(PATH, 303)
-
-        password = account['id'] in self.accounts.users
-        if password and action == 'password' and 'primary' not in flow:
+            revision = flow['csrf']
             user, limited = await self.login.check_password(
                 request, request.cookies[TICKET], account['email'], form.get('password', ''))
+            if self.flow(request) is not flow or revision != flow['csrf']:
+                return self.failure(EXPIRED)
             if limited:
                 return limited
             if user and user['id'] == account['id']:
-                flow['primary'] = 'password'
-            else:
-                flow['error'] = 'Проверьте пароль Eda.'
+                return await self.save(flow, pending)
+            flow['pending'] = pending
+            flow['error'] = 'Проверьте пароль Eda.'
             return RedirectResponse(PATH, 303)
-        if (action not in self.login.providers or action in account['links']
-                or action == flow.get('primary') or (password and 'primary' not in flow)):
+
+        name = action.removeprefix('replace-')
+        if name not in self.login.providers or name == primary_method(account):
             return self.failure(EXPIRED)
-        flow['social'], url = social.start(action, self.login.providers[action][0],
+        replacing = action != name
+        if replacing:
+            if (account['id'] not in self.accounts.users or not account['links'].get(name)
+                    or not account.get('versions', {}).get(name)):
+                return self.failure(EXPIRED)
+        elif name in account['links']:
+            return self.failure(EXPIRED)
+        flow['social'], url = social.start(name, self.login.providers[name][0],
                                            request_email=True, choose=True)
+        if replacing:
+            flow['social']['previous'] = account['versions'][name]
         return RedirectResponse(url, 303)
 
     async def callback(self, request):
@@ -145,11 +175,10 @@ class Linking:
         elif (binding(self.accounts.config, name, subject) in self.accounts.links
               or (email in self.accounts.emails and email != flow['email'])):
             flow['error'] = CONFLICT
-        elif 'primary' not in flow:
-            if candidate == flow['id'] and email == flow['email']:
-                flow['primary'] = name
-            else:
-                flow['error'] = 'Выберите аккаунт, с которым впервые вошли в Eda.'
         else:
-            flow['pending'] = dict(name=name, email=email, candidate=candidate)
+            link = dict(name=name, email=email, candidate=candidate)
+            if 'previous' not in pending:
+                # This path is INSERT-only, even if another tab just linked this provider.
+                return await self.save(flow, link)
+            flow['pending'] = dict(link, previous=pending['previous'])
         return RedirectResponse(PATH, 303)

@@ -79,6 +79,9 @@ class Accounts:
         with self.connect(password) as c:
             if pending:
                 args = (issuer, session_hash, expected, pending['name'], pending['candidate'], pending['email'])
+                if 'previous' in pending:
+                    return c.execute('SELECT public.eda_login_methods(%s,%s,%s,%s,%s,%s,%s::timestamptz)',
+                                     (*args, pending['previous'])).fetchone()[0]
                 return c.execute('SELECT public.eda_login_methods(%s,%s,%s,%s,%s,%s)', args).fetchone()[0]
             profile = c.execute('SELECT public.eda_login_methods(%s,%s)', (issuer, session_hash)).fetchone()[0]
         if profile and self.known(profile):

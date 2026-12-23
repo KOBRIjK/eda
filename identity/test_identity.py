@@ -403,7 +403,7 @@ class LoginTest(unittest.TestCase):
         self.set_account()
         self.subject = 'new'
         self.profile = dict(email='new@gmail.com', email_verified=True)
-        self.account = dict(id=user['id'], email=EMAIL, links={})
+        self.account = dict(id=user['id'], email=EMAIL, links={}, versions={})
         if guest:
             self.account.update(id=Accounts(config).candidate('yandex', 'first'), email='first@ya.ru')
         self.methods = self.enterContext(patch.object(Accounts, 'methods', return_value=self.account))
@@ -416,8 +416,8 @@ class LoginTest(unittest.TestCase):
         return self.web.post(PATH, headers=ORIGIN, data=dict(
             uid=uid or csrf(self.web.get(PATH)), action=action, **extra))
 
-    def choose(self, provider):
-        response = self.link_post(provider)
+    def choose(self, provider, *, replace=False):
+        response = self.link_post('replace-' + provider if replace else provider)
         self.external_params = query(response)
         if provider == 'google':
             self.assertEqual(self.external_params['prompt'], 'select_account')
@@ -425,33 +425,35 @@ class LoginTest(unittest.TestCase):
             self.assertEqual(self.external_params['force_confirm'], 'yes')
         return dict(state=self.external_params['state'], code=random_id())
 
-    def test_password_link_and_login(self):
+    def writes(self):
+        return [call.args[-1] for call in self.methods.call_args_list if call.args[-1]]
+
+    def test_first_link_immediate_and_login(self):
         self.link_setup()
         view = self.web.get(PATH)
         self.assertEqual(view.headers['referrer-policy'], 'same-origin')
         uid = csrf(view)
         self.assertEqual(self.web.post(PATH, data=dict(uid=uid, action='google')).status_code, 400)
-        self.assertEqual(self.link_post('google').status_code, 400)
-        self.link_post('password', password='wrong')
-        self.assertEqual(self.link_post('google').status_code, 400)
-        self.link_post('password', password=PASSWORD)
+        self.assertEqual(self.link_post('replace-google').status_code, 400)
+        self.assertEqual(self.link_post('google', 'incorrect').status_code, 400)
+        self.assertEqual(self.link_post('password', password=PASSWORD).status_code, 400)
         params = self.choose('google')
         for path, state in [('/login/google', 'bad'), ('/login/yandex', params['state'])]:
             self.assertEqual(self.web.get(path, params=dict(params, state=state)).status_code, 400)
         self.assertEqual(self.web.get('/login/google', params=params).headers['location'], PATH)
+        expected, pending = self.methods.call_args.args[-2:]
+        self.assertEqual(expected, self.expected_id)
+        self.assertEqual(pending['email'], 'new@gmail.com')
+        self.assertEqual(pending['candidate'], Accounts(self.config).candidate('google', 'new'))
+        self.assertNotIn('previous', pending)
         self.assertEqual(self.web.get('/login/google', params=params).status_code, 400)
         view = self.web.get(PATH)
         self.assertIn('new@gmail.com', view.text)
         self.assertIn(EMAIL, view.text)
         self.assertNotIn(SESSION, self.web.cookies)
-        self.assertFalse(any(call.args[-1] for call in self.methods.call_args_list))
         self.assertEqual(self.link_post('allow', uid).status_code, 400)
-        self.assertEqual(self.link_post('allow', csrf(view), email='other@example.org').status_code, 303)
-        expected, pending = self.methods.call_args.args[-2:]
-        self.assertEqual(expected, self.expected_id)
-        self.assertEqual(pending['email'], 'new@gmail.com')
-        self.assertEqual(pending['candidate'], Accounts(self.config).candidate('google', 'new'))
         self.assertEqual(self.link_post('allow', csrf(view)).status_code, 400)
+        self.assertEqual(len(self.writes()), 1)
         with patch('accounts.psycopg.connect') as connect:
             cursor = connect.return_value.__enter__.return_value.execute
             cursor.return_value.fetchone.return_value = (self.account,)
@@ -460,36 +462,65 @@ class LoginTest(unittest.TestCase):
 
     def test_primary_social_link(self):
         self.link_setup(guest=True)
-        params = self.choose('google')
-        self.web.get('/login/google', params=params)
-        self.assertEqual(self.link_post('allow').status_code, 400)
-        self.subject = 'first'
-        self.profile = dict(default_email='first@ya.ru', emails=['first@ya.ru'])
-        self.web.get('/login/yandex', params=self.choose('yandex'))
         self.assertEqual(self.link_post('yandex').status_code, 400)
-        self.subject = 'second'
-        self.profile = dict(email='second@gmail.com', email_verified=True)
         self.web.get('/login/google', params=self.choose('google'))
-        self.assertIn('second@gmail.com', self.web.get(PATH).text)
-        self.assertEqual(self.link_post('cancel').status_code, 303)
-        self.assertEqual(self.link_post('allow').status_code, 400)
-        self.assertFalse(any(call.args[-1] for call in self.methods.call_args_list))
+        self.assertEqual(self.writes()[0]['email'], 'new@gmail.com')
+        uid = csrf(self.web.get(PATH))
+        self.account['links']['google'] = 'new@gmail.com'
+        self.account['versions']['google'] = 'v1'
+        self.assertEqual(self.link_post('replace-google', uid).status_code, 400)
 
-    def test_password_yandex_conflict_and_cancellation(self):
+    def test_guest_google_primary_is_not_replaceable(self):
+        self.link_setup(guest=True)
+        self.account.update(id=Accounts(self.config).candidate('google', 'first'), email='first@gmail.com')
+        self.assertEqual(self.link_post('google').status_code, 400)
+        self.profile = dict(default_email='new@ya.ru', emails=['new@ya.ru'])
+        self.web.get('/login/yandex', params=self.choose('yandex'))
+        self.assertEqual(self.writes()[0]['email'], 'new@ya.ru')
+
+    def test_yandex_conflict_and_cancellation(self):
         self.link_setup()
-        self.link_post('password', password=PASSWORD)
         params = self.choose('yandex')
         self.web.get('/login/yandex', params=dict(state=params['state'], error='access_denied'))
         self.assertEqual(self.web.get('/login/yandex', params=params).status_code, 400)
         self.assertEqual(self.link_post('allow').status_code, 400)
+        self.assertFalse(self.writes())
         self.profile = dict(default_email='new@ya.ru', emails=['new@ya.ru'])
-        self.web.get('/login/yandex', params=self.choose('yandex'))
-        view = self.web.get(PATH)
-        self.assertIn('new@ya.ru', view.text)
         self.methods.side_effect = lambda *args: None if args[-1] else self.account
-        self.link_post('allow', csrf(view))
+        self.web.get('/login/yandex', params=self.choose('yandex'))
+        self.assertEqual(self.writes()[0]['email'], 'new@ya.ru')
         self.assertIn('уже занят', self.web.get(PATH).text)
         self.assertNotIn(SESSION, self.web.cookies)
+
+    def test_replacement_requires_password_for_each_change(self):
+        self.link_setup()
+        self.account.update(links={'google': 'old@gmail.com'}, versions={'google': 'v1'})
+        self.assertEqual(self.link_post('google').status_code, 400)
+        self.web.get('/login/google', params=self.choose('google', replace=True))
+        view = self.web.get(PATH)
+        self.assertIn('new@gmail.com', view.text)
+        self.assertFalse(self.writes())
+        self.link_post('allow', csrf(view), password='wrong')
+        self.assertIn('Проверьте пароль', self.web.get(PATH).text)
+        self.assertFalse(self.writes())
+        self.assertEqual(self.link_post('allow', csrf(view), password=PASSWORD).status_code, 400)
+        self.link_post('allow', password=PASSWORD, email='injected@gmail.com')
+        change, = self.writes()
+        self.assertEqual((change['previous'], change['email']), ('v1', 'new@gmail.com'))
+        self.web.get('/login/google', params=self.choose('google', replace=True))
+        self.link_post('allow')
+        self.assertEqual(self.link_post('cancel').status_code, 303)
+        self.assertEqual(len(self.writes()), 1)
+
+    def test_stale_replacement_does_not_save(self):
+        self.link_setup()
+        self.account.update(links={'yandex': 'old@ya.ru'}, versions={'yandex': 'v1'})
+        self.profile = dict(default_email='new@ya.ru', emails=['new@ya.ru'])
+        self.web.get('/login/yandex', params=self.choose('yandex', replace=True))
+        uid = csrf(self.web.get(PATH))
+        self.account['versions']['yandex'] = 'v2'
+        self.assertEqual(self.link_post('allow', uid, password=PASSWORD).status_code, 400)
+        self.assertFalse(self.writes())
 
     def test_registered_method_cannot_be_replaced(self):
         config = copy.deepcopy(self.config)
@@ -499,14 +530,13 @@ class LoginTest(unittest.TestCase):
         account = dict(id=self.expected_id, email=EMAIL, links={})
         with patch('accounts.psycopg.connect') as connect:
             connect.return_value.__enter__.return_value.execute.return_value.fetchone.return_value = (account,)
-            self.link_post('password', password=PASSWORD)
+            self.assertEqual(self.link_post('replace-google').status_code, 400)
             self.assertEqual(self.link_post('google').status_code, 400)
             self.assertEqual(self.link_post('yandex').status_code, 303)
             self.assertEqual(account['links'], {'google': None})
 
     def test_link_dies_with_session_or_ticket(self):
         self.link_setup()
-        self.link_post('password', password=PASSWORD)
         self.profile['email_verified'] = False
         self.web.get('/login/google', params=self.choose('google'))
         self.assertEqual(self.link_post('allow').status_code, 400)
@@ -514,14 +544,13 @@ class LoginTest(unittest.TestCase):
         params = self.choose('google')
         self.set_account()
         self.assertEqual(self.web.get('/login/google', params=params).status_code, 400)
-        self.link_post('password', password=PASSWORD)
-        self.web.get('/login/google', params=self.choose('google'))
-        uid = csrf(self.web.get(PATH))
+        params = self.choose('google')
         self.web.cookies.delete(TICKET)
-        self.assertEqual(self.link_post('allow', uid).status_code, 400)
+        self.assertEqual(self.web.get('/login/google', params=params).status_code, 400)
+        uid = csrf(self.web.get(PATH))
         self.methods.return_value = None
-        self.assertEqual(self.link_post('allow', uid).status_code, 403)
-        self.assertFalse(any(call.args[-1] for call in self.methods.call_args_list))
+        self.assertEqual(self.link_post('google', uid).status_code, 403)
+        self.assertFalse(self.writes())
 
     def test_no_invitation(self):
         self.subject = 'new-guest'

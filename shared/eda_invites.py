@@ -155,8 +155,8 @@ def enable_social(c, password, role='eda_identity'):
         -- The web session table is installed independently by enable-account.
         -- PL/pgSQL defers looking it up until the account page is used.
         CREATE OR REPLACE FUNCTION {s}.eda_login_methods(
-            p_issuer text, session_hash bytea, expected text DEFAULT NULL,
-            method_name text DEFAULT NULL, external_id text DEFAULT NULL, mailbox text DEFAULT NULL)
+            p_issuer text, session_hash bytea, expected text, method_name text,
+            external_id text, mailbox text, previous timestamptz)
             RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
             SET search_path = pg_catalog, pg_temp AS $body$
         DECLARE
@@ -179,14 +179,34 @@ def enable_social(c, password, role='eda_identity'):
                     OR EXISTS (SELECT 1 FROM {s}.eda_invitations
                                WHERE subject=external_id OR (email=mailbox AND profile_id<>actor.profile_id))
                 THEN RETURN NULL; END IF;
-                INSERT INTO {s}.eda_social_links(profile_id,method,candidate,address)
-                    VALUES (actor.profile_id,method_name,external_id,mailbox) ON CONFLICT DO NOTHING;
+                IF previous IS NULL THEN
+                    INSERT INTO {s}.eda_social_links(profile_id,method,candidate,address)
+                        VALUES (actor.profile_id,method_name,external_id,mailbox) ON CONFLICT DO NOTHING;
+                ELSE
+                    -- Replacement is limited to password profiles and the exact link shown.
+                    IF actor.subject LIKE 'social:%' THEN RETURN NULL; END IF;
+                    UPDATE {s}.eda_social_links
+                        SET candidate=external_id, address=mailbox, created_at=clock_timestamp()
+                        WHERE profile_id=actor.profile_id AND method=method_name AND created_at=previous;
+                END IF;
                 IF NOT FOUND THEN RETURN NULL; END IF;
             END IF;
-            RETURN jsonb_build_object('id',actor.subject,'email',actor.email,'links',
-                COALESCE((SELECT jsonb_object_agg(method,address) FROM {s}.eda_social_links
-                          WHERE profile_id=actor.profile_id),'{{}}'::jsonb));
+            RETURN (SELECT jsonb_build_object('id',actor.subject,'email',actor.email,
+                        'links',COALESCE(jsonb_object_agg(method,address),'{{}}'::jsonb),
+                        'versions',COALESCE(jsonb_object_agg(method,created_at),'{{}}'::jsonb))
+                    FROM {s}.eda_social_links WHERE profile_id=actor.profile_id);
+        EXCEPTION WHEN unique_violation THEN RETURN NULL;
         END;
+        $body$;
+        REVOKE ALL ON FUNCTION {s}.eda_login_methods(text,bytea,text,text,text,text,timestamptz) FROM PUBLIC;
+        GRANT EXECUTE ON FUNCTION {s}.eda_login_methods(text,bytea,text,text,text,text,timestamptz) TO {login};
+        -- Older callers can only read or insert, even during a rolling upgrade.
+        CREATE OR REPLACE FUNCTION {s}.eda_login_methods(
+            p_issuer text, session_hash bytea, expected text DEFAULT NULL,
+            method_name text DEFAULT NULL, external_id text DEFAULT NULL, mailbox text DEFAULT NULL)
+            RETURNS jsonb LANGUAGE sql SECURITY DEFINER
+            SET search_path = pg_catalog, pg_temp AS $body$
+            SELECT {s}.eda_login_methods($1,$2,$3,$4,$5,$6,NULL::timestamptz)
         $body$;
         REVOKE ALL ON FUNCTION {s}.eda_login_methods(text,bytea,text,text,text,text) FROM PUBLIC;
         GRANT EXECUTE ON FUNCTION {s}.eda_login_methods(text,bytea,text,text,text,text) TO {login};
