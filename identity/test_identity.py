@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import jwt
+import psycopg
 from starlette.testclient import TestClient
 
 import social
@@ -50,7 +51,8 @@ class LoginTest(unittest.TestCase):
         cls.user = cls.config['users'][0]
         for name in ('google', 'yandex'):
             cls.user[name] = binding(cls.config, name, '123')
-        cls.config['clients'].append(dict(id=CLIENT, redirects=[CALLBACK]))
+        cls.config['clients'].append(dict(id=CLIENT, redirects=[CALLBACK, CALLBACK + '/second']))
+        cls.config['clients'].append(dict(id='other-client', redirects=[CALLBACK]))
         cls.config['clients'].append(dict(id='eda-chatgpt', redirects=[CALLBACK]))
         cls.google = initial()['key']
 
@@ -74,15 +76,24 @@ class LoginTest(unittest.TestCase):
         return httpx.Response(200, json={'id_token': token})
 
     def setUp(self):
+        self.saved = set()
+
+        def consent(password, issuer, subject, email, client, key, approve, legacy_until):
+            if approve or legacy_until:
+                self.saved.add(key)
+            return key in self.saved
+
+        self.store = self.enterContext(patch.object(Accounts, 'consent', side_effect=consent))
         self.configure(self.config)
 
-    def configure(self, config):
+    def configure(self, config, *, database=True):
         env = dict(GOOGLE_CLIENT_ID='google', GOOGLE_CLIENT_SECRET=random_id(),
                    YANDEX_CLIENT_ID='yandex', YANDEX_CLIENT_SECRET=random_id())
         self.profile = {}
         self.expected_email = EMAIL
         self.expected_id = self.user['id']
-        env['EDA_IDENTITY_PASSWORD'] = random_id()
+        if database:
+            env['EDA_IDENTITY_PASSWORD'] = random_id()
         self.subject, self.yandex_client = '123', 'yandex'
         app = create_app(config, env, httpx.MockTransport(self.external))
         self.web = self.enterContext(TestClient(app, base_url=ISSUER, follow_redirects=False))
@@ -202,6 +213,7 @@ class LoginTest(unittest.TestCase):
             self.assertIn(EMAIL, page.text)
 
     def test_consent_expiry_and_tampering(self):
+        self.configure(self.config, database=False)
         self.grant('password')
         with patch('server.time', wraps=time) as clock:
             clock.time.return_value = time.time() + CONSENT_TTL + 1
@@ -219,13 +231,101 @@ class LoginTest(unittest.TestCase):
         other = dict(self.user, id=random_id(), email='other@example.org')
         config = copy.deepcopy(self.config)
         config['users'] = [other]
-        with TestClient(create_app(config, {}), base_url=ISSUER, follow_redirects=False) as client:
+        with TestClient(create_app(config, dict(EDA_IDENTITY_PASSWORD=random_id())),
+                        base_url=ISSUER, follow_redirects=False) as client:
             client.cookies.update(self.web.cookies)
             client.get('/auth', params=self.params)
             uid = csrf(client.get('/login'))
             client.post('/login', headers=ORIGIN, data=dict(uid=uid, action='password',
                                                           email=other['email'], password=PASSWORD))
             self.assertIn(other['email'], client.get('/login').text)
+
+    def test_import_only_valid_account_consent(self):
+        self.configure(self.config, database=False)
+        self.grant('password')
+        previous = self.web.cookies
+        self.configure(self.config)
+        self.web.cookies.update(previous)
+        params = self.start_social('google')
+        self.web.get('/login/google', params=params)
+        self.assertEqual(self.web.get('/login').status_code, 303)
+        self.assertTrue(self.store.call_args.args[-1] > time.time())
+        self.assertFalse(self.store.call_args.args[-2])
+        self.params.update(client_id='eda-chatgpt', redirect_uri=CALLBACK)
+        self.web.get('/auth', params=self.params)
+        self.assertIn('value="allow"', self.web.get('/login').text)
+        self.assertIsNone(self.store.call_args.args[-1])
+
+    def test_remember_across_browsers_and_restarts(self):
+        for client, resource, scope, redirect in [
+                (BROWSER, MAIN, 'eda:access eda:data', ISSUER + '/account/callback'),
+                ('eda-chatgpt', MAIN, 'eda:access eda:data offline_access', CALLBACK),
+                (CLIENT, LAVKA, 'eda:lavka offline_access', CALLBACK)]:
+            with self.subTest(client=client):
+                self.configure(self.config)
+                self.params.update(client_id=client, resource=resource, scope=scope, redirect_uri=redirect)
+                self.grant('google')
+                self.assertNotIn(CONSENT, self.web.cookies)
+                self.configure(self.config)
+                self.params.update(client_id=client, resource=resource, redirect_uri=redirect,
+                                   scope=' '.join(reversed(scope.split())))
+                params = self.start_social('yandex')
+                self.web.get('/login/yandex', params=params)
+                result = query(self.web.get('/login'))
+                self.assertEqual(result['state'], self.params['state'])
+                self.assertIn('code', result)
+                self.assertFalse(self.store.call_args.args[-2])
+                self.assertEqual(self.web.get('/login').headers['location'], '/account')
+
+    def test_external_reconnect_requires_active_choice_and_current_grant(self):
+        self.params.update(client_id=CLIENT, resource=LAVKA, scope='eda:lavka', redirect_uri=CALLBACK)
+        self.grant('google')
+        for change in (dict(client_id='other-client'), dict(redirect_uri=CALLBACK+'/second'),
+                       dict(scope='eda:lavka offline_access'), dict(prompt='consent')):
+            self.web.get('/auth', params={**self.params, **change})
+            page = self.web.get('/login')
+            self.assertIn('value="allow"', page.text)
+            self.assertEqual(self.post(csrf(page), 'continue').status_code, 400)
+            self.assertEqual(query(self.post(csrf(page), 'cancel'))['error'], 'access_denied')
+        self.assertEqual(len(self.saved), 1)
+        for revoke in (False, True):
+            self.web.get('/auth', params=self.params)
+            page = self.web.get('/login')
+            self.assertIn('value="continue"', page.text)
+            self.assertEqual(self.post(csrf(page), 'allow').status_code, 400)
+            if revoke:
+                self.saved.clear()
+            result = query(self.post(csrf(page), 'continue'))
+            self.assertEqual('code' in result, not revoke)
+            self.assertFalse(self.store.call_args.args[-2])
+            self.assertEqual(self.post(csrf(page), 'continue').status_code, 400)
+
+    def test_consent_storage_unavailable(self):
+        self.post(self.begin(), 'password', email=EMAIL, password=PASSWORD)
+        page = self.web.get('/login')
+        self.store.side_effect = psycopg.OperationalError('private')
+        response = self.post(csrf(page), 'allow')
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn('private', response.text)
+        self.web.get('/auth', params=self.params)
+        self.assertEqual(self.web.get('/login').status_code, 503)
+
+    def test_external_switch_requires_login_and_invalidates_the_form(self):
+        self.params.update(client_id='eda-chatgpt', redirect_uri=CALLBACK)
+        self.grant('google')
+        self.web.get('/auth', params=self.params)
+        page = self.web.get('/login')
+        self.assertIn('value="continue"', page.text)
+        self.assertEqual(self.post(csrf(page), 'switch').status_code, 303)
+        self.assertEqual(self.post(csrf(page), 'continue').status_code, 400)
+        self.assertIn('value="google"', self.web.get('/login').text)
+
+    def test_fatsecret_never_inherits_a_saved_consent(self):
+        self.params.update(redirect_uri=ISSUER+'/fatsecret/login', scope='eda:access eda:data eda:fatsecret')
+        self.grant('google')
+        self.web.get('/auth', params=self.params)
+        self.assertIn('value="allow"', self.web.get('/login').text)
+        self.store.assert_not_called()
 
     def test_google(self):
         self.verify_flow('google')

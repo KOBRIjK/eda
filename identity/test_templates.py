@@ -9,7 +9,8 @@ if __name__ == '__main__':
     for name, body in {
         'base': '',
         'login': '{% for name in providers %}value="{{ name }}"{% endfor %} name="uid" value="{{ flow.csrf }}"',
-        'consent': '{{ email }} {{ flow.client }} {{ flow.params.scopes|join(" ") }} name="uid" value="{{ flow.csrf }}"',
+        'consent': '{{ email }} {{ flow.client }} {{ flow.params.scopes|join(" ") }} name="uid" value="{{ flow.csrf }}" '
+                   'value="{{ "continue" if resume else "allow" }}"',
         'unbound': '<code>{{ code }}</code>',
         'links': '{{ account.email if account }} {{ pending.email if pending }} {{ error }} {{ notice }} name="uid" value="{{ csrf }}"',
         'logout': 'name="uid" value="{{ csrf }}"',

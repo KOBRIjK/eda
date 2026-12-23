@@ -19,7 +19,7 @@ from starlette.routing import Route
 import social
 from linking import Linking, PATH as LINKS_PATH
 from accounts import Accounts, binding, load, random_id
-from oauth import BROWSER, MAIN, FLOW_COOKIE, ISSUER, Issuer, Temporary, error, unique
+from oauth import BROWSER, CHATGPT, LAVKA, MAIN, FLOW_COOKIE, ISSUER, Issuer, Temporary, error, unique
 
 SESSION = '__Host-eda-identity'
 CONSENT = '__Host-eda-account-consent'
@@ -42,6 +42,11 @@ def account_request(flow):
     return (flow['client'] == BROWSER and params.resource == MAIN
             and str(params.redirect_uri) == ISSUER + '/account/callback'
             and set(params.scopes) == {'eda:access', 'eda:data'})
+
+
+def rememberable(flow):
+    # Issuer.auth has already validated the registered callback, audience and scopes.
+    return account_request(flow) or flow['client'] == CHATGPT or flow['params'].resource == LAVKA
 
 
 class PasswordAttempts:
@@ -82,18 +87,35 @@ class Login:
         message = f'account-consent-v1:{session[0]}:{session[2]}:{expires}'.encode()
         return f'{expires}.' + hmac.digest(key, message, 'sha256').hex()
 
-    def remembered(self, request, session):
+    def cookie_expiry(self, request, session):
         value = request.cookies.get(CONSENT, '')
         expires, _, _ = value.partition('.')
-        return (value.isascii() and len(expires) == 10 and expires.isdecimal()
-                and time.time() < int(expires)
-                and hmac.compare_digest(value, self.consent_value(session, expires)))
+        now = time.time()
+        if (value.isascii() and len(expires) == 10 and expires.isdecimal()
+                and now < int(expires) <= now + CONSENT_TTL
+                and hmac.compare_digest(value, self.consent_value(session, expires))):
+            return int(expires)
+
+    async def consent(self, request, flow, session, *, approve=False):
+        if not rememberable(flow):
+            return False
+        expiry = self.cookie_expiry(request, session) if account_request(flow) and not approve else None
+        if not self.identity_password:
+            return expiry is not None
+        params = flow['params']
+        principal = (ISSUER, session[0], session[2], flow['client'])
+        accounts = self.issuer.accounts
+        key = accounts.consent_key(*principal, str(params.redirect_uri), params.resource, params.scopes)
+        return await run_in_threadpool(accounts.consent, self.identity_password, *principal, key, approve, expiry)
 
     def signed_in(self, flow, user, response):
         flow['subject'], flow['email'] = user['id'], user['email']
         flow['csrf'] = random_id()
         flow.pop('social', None)
-        sid = self.sessions.put((user['id'], random_id(), user['email']))
+        flow.pop('decision', None)
+        session = (user['id'], random_id(), user['email'])
+        flow['authenticated'] = session[1]
+        sid = self.sessions.put(session)
         response.set_cookie(SESSION, sid, max_age=1800, secure=True, httponly=True, samesite='lax')
         return response
 
@@ -106,30 +128,47 @@ class Login:
         session = self.sessions.get(sid)
         if request.method == 'GET':
             if session:
+                try:
+                    saved = not flow.get('prompt_consent') and await self.consent(request, flow, session)
+                except psycopg.Error:
+                    return HTMLResponse('Вход временно недоступен. Попробуйте позже.', 503)
+                if self.sessions.get(sid) is not session or self.issuer.flows.get(ticket) is not flow:
+                    return error()
                 flow['subject'], flow['email'] = session[0], session[2]
-                account = account_request(flow)
-                if account and self.remembered(request, session):
+                # External public clients must not link a browser session on a passive redirect.
+                if saved and (account_request(flow) or flow.get('authenticated') == session[1]):
                     self.issuer.flows.get(ticket, consume=True)
                     return self.issuer.finish(flow, True)
+                flow['decision'] = 'continue' if saved else 'allow'
+                flow['csrf'] = random_id()
                 params = flow['params']
                 if 'offline_access' in params.scopes:
                     notice = 'Продлевать доступ до 180 дней при перерывах меньше 30 дней'
                     scopes = [notice if s == 'offline_access' else s for s in params.scopes]
                     flow = dict(flow, params=params.model_copy(update={'scopes': scopes}))
-                return page('consent', flow=flow, email=session[2])
+                return page('consent', flow=flow, email=session[2], resume=saved,
+                            remember=bool(self.identity_password) and rememberable(flow))
             return page('login', flow=flow, providers=self.providers)
 
         form = await request.form()
         if not unique(form) or form.get('uid') != flow['csrf']:
             return error()
         action = form.get('action')
-        if action in ('cancel', 'allow'):
-            if action == 'allow' and (not session or (flow.get('subject'), flow.get('email')) != (session[0], session[2])):
+        if action in ('cancel', 'allow', 'continue'):
+            if action != 'cancel' and (not session or action != flow.get('decision')
+                                        or (flow.get('subject'), flow.get('email')) != (session[0], session[2])):
                 return error()
             if self.issuer.flows.get(ticket, consume=True) is not flow:
                 return error()
-            response = self.issuer.finish(flow, action == 'allow')
-            if action == 'allow' and account_request(flow):
+            if action != 'cancel' and self.identity_password and rememberable(flow):
+                try:
+                    valid = await self.consent(request, flow, session, approve=action == 'allow')
+                except psycopg.Error:
+                    return HTMLResponse('Вход временно недоступен. Попробуйте позже.', 503)
+                if not valid or self.sessions.get(sid) is not session:
+                    return self.issuer.finish(flow, False)
+            response = self.issuer.finish(flow, action != 'cancel')
+            if action == 'allow' and not self.identity_password and account_request(flow):
                 value = self.consent_value(session, int(time.time()) + CONSENT_TTL)
                 response.set_cookie(CONSENT, value, max_age=CONSENT_TTL, secure=True,
                                     httponly=True, samesite='lax')
@@ -138,6 +177,8 @@ class Login:
             self.sessions.get(sid, consume=True)
             flow.pop('subject', None)
             flow.pop('email', None)
+            flow.pop('decision', None)
+            flow.pop('authenticated', None)
             flow['csrf'] = random_id()
             return RedirectResponse('/login', 303)
         if action in self.providers:
