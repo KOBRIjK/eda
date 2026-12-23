@@ -162,6 +162,76 @@ def test_social_invitation(access):
     assert not allowed()
 
 
+def test_social_link_session_conflicts_and_revocation(access):
+    d = access
+    role, password = 'link_test_' + uuid4().hex, secrets.token_hex(24)
+    owner_mail = 'owner@example.invalid'
+    d.manage('invite-owner', owner_mail)
+    d.manage('invite')
+    primary = 'social:' + '1' * 64
+    with psycopg.connect(d.admin) as c:
+        enable_data(c, d.oauth_role)
+        enable_social(c, password, role)
+        schema = c.execute('SELECT current_schema()').fetchone()[0]
+        c.execute("""CREATE TABLE eda_web_sessions (
+            user_id uuid, digest bytea PRIMARY KEY, created_at timestamptz DEFAULT now(),
+            expires_at timestamptz DEFAULT now()+interval '1 day')""")
+    d.extra_roles.append(role)
+    login = make_conninfo(d.admin, user=role, password=password, options=f'-csearch_path={schema}')
+    with psycopg.connect(d.login) as c:
+        owner = c.execute('SELECT eda_admit_data(%s,%s,%s)', (ISSUER, 'owner', owner_mail)).fetchone()[0]
+        friend = c.execute('SELECT eda_admit_data(%s,%s,%s)', (ISSUER, primary, MAIL)).fetchone()[0]
+        assert owner == d.owner and friend and friend != owner
+    with psycopg.connect(d.admin) as c:
+        c.execute('INSERT INTO eda_web_sessions(user_id,digest) VALUES (%s,%s),(%s,%s)',
+                  (owner, b'owner', friend, b'friend'))
+    for dsn, query in [(login, 'SELECT * FROM eda_social_links'),
+                       (login, 'SELECT * FROM eda_web_sessions'),
+                       (d.login, 'SELECT eda_login_methods(NULL,NULL)')]:
+        with psycopg.connect(dsn) as c, pytest.raises(psycopg.errors.InsufficientPrivilege):
+            c.execute(query)
+
+    address, candidate = 'linked@gmail.com', 'social:' + '2' * 64
+
+    def link(session=b'friend', expected=primary, method='google', sub=candidate, email=address):
+        with psycopg.connect(login) as c:
+            return c.execute('SELECT eda_login_methods(%s,%s,%s,%s,%s,%s)',
+                             (ISSUER, session, expected, method, sub, email)).fetchone()[0]
+
+    def lookup(sub=candidate, email=address, method='google'):
+        with psycopg.connect(login) as c:
+            return c.execute('SELECT eda_linked_user(%s,%s,%s,%s)',
+                             (ISSUER, method, sub, email)).fetchone()[0]
+
+    assert not link(b'bad') and not link(b'owner') and not link(email=owner_mail)
+    assert not link(b'owner', 'owner', sub=primary) and not lookup()
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(link, [b'friend', b'friend']))
+    assert [r for r in results if r] == [dict(id=primary, email=MAIL, links={'google': address})]
+    with psycopg.connect(d.admin) as c:
+        enable_social(c, password, role)
+    assert not link(b'owner', 'owner') and not link(sub='social:' + '3'*64, email='other@gmail.com')
+    assert not lookup(email=MAIL) and not lookup(sub=primary) and not lookup(method='yandex')
+    assert lookup() == dict(id=primary, email=MAIL)
+    assert d.admit(ISSUER, primary, MAIL) == friend
+    assert link(b'owner', 'owner', 'yandex', 'social:' + '4'*64, owner_mail)
+    assert lookup('social:' + '4'*64, owner_mail, 'yandex') == dict(id='owner', email=owner_mail)
+    with psycopg.connect(d.admin) as c:
+        c.execute("UPDATE eda_web_sessions SET created_at=now()-interval '181 days'")
+        c.execute('UPDATE users SET is_active=false WHERE id=%s', (friend,))
+    assert not lookup()
+    with psycopg.connect(login) as c:
+        assert not c.execute('SELECT eda_login_methods(%s,%s)', (ISSUER, b'owner')).fetchone()[0]
+    with psycopg.connect(d.admin) as c:
+        c.execute('UPDATE users SET is_active=true WHERE id=%s', (friend,))
+    assert lookup()
+    d.manage('revoke')
+    assert not lookup()
+    d.manage('invite', address)
+    with psycopg.connect(login) as c:
+        assert not c.execute('SELECT eda_social_allowed(%s,%s,%s)', (ISSUER, address, candidate)).fetchone()[0]
+
+
 def test_atomic_claim_and_revoke(access):
     d = access
     d.manage('invite')
@@ -174,6 +244,21 @@ def test_atomic_claim_and_revoke(access):
     assert not d.admit(ISSUER, winner, MAIL)
     with pytest.raises(ValueError):
         d.manage('invite')
+
+
+def test_offline_access_is_advertised_only_to_mcp():
+    origin = RESOURCE.removesuffix('/mcp')
+    local = Settings(RESOURCE, origin, origin + '/jwks')
+    app = create_app(local, data_dsn='fixture')
+    assert app.scopes == [SCOPE, DATA_SCOPE]
+    assert 'offline_access' in app.challenge
+
+    async def check():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=origin) as client:
+            response = await client.get(METADATA)
+            assert response.json()['scopes_supported'] == [SCOPE, DATA_SCOPE, 'offline_access']
+
+    asyncio.run(check())
 
 
 def test_mcp_authorization(access, monkeypatch):

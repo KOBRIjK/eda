@@ -57,7 +57,7 @@ def trusted_email(name, profile):
             return email
 
 
-def start(name, client, *, request_email=False):
+def start(name, client, *, request_email=False, choose=False):
     flow = dict(name=name, state=random_id(), nonce=random_id(), verifier=random_id(),
                 expires=time.monotonic() + 300)
     authorize, _, scope = ENDPOINTS[name]
@@ -68,6 +68,8 @@ def start(name, client, *, request_email=False):
                   code_challenge=challenge(flow['verifier']))
     if name == 'google':
         params['nonce'] = flow['nonce']
+    if choose:
+        params.update({'prompt': 'select_account'} if name == 'google' else {'force_confirm': 'yes'})
     return flow, authorize + '?' + urlencode(params)
 
 

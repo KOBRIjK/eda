@@ -42,11 +42,13 @@ class BearerGate:
         self.resource = self.origin + path
         self.required = set(required)
         self.optional = optional
+        # eda-web requests these scopes as eda-account, which cannot use refresh tokens.
         self.scopes = [*required, optional] if optional else list(required)
+        self.advertised_scopes = list(self.scopes)
         if settings.issuer == self.origin:
-            self.scopes.append('offline_access')
+            self.advertised_scopes.append('offline_access')
         self.metadata = METADATA + path
-        scopes = ' '.join(self.scopes)
+        scopes = ' '.join(self.advertised_scopes)
         self.challenge = f'Bearer resource_metadata="{self.origin}{self.metadata}", scope="{scopes}"'
         self.keys = jwt.PyJWKClient(settings.jwks, timeout=5, lifespan=300)
 
@@ -86,7 +88,7 @@ class BearerGate:
                 (self.path == '/mcp' and request.url.path == METADATA)):
             return JSONResponse({'resource': self.resource,
                                  'authorization_servers': [self.settings.issuer],
-                                 'scopes_supported': self.scopes, 'bearer_methods_supported': ['header']})
+                                 'scopes_supported': self.advertised_scopes, 'bearer_methods_supported': ['header']})
         if request.url.path != self.path:
             return JSONResponse({'error': 'not_found'}, 404)
         unauthorized = JSONResponse({'error': 'invalid_token'}, 401,
