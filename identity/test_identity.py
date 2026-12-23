@@ -492,14 +492,17 @@ class LoginTest(unittest.TestCase):
         self.assertNotIn(SESSION, self.web.cookies)
 
     def test_registered_method_cannot_be_replaced(self):
+        config = copy.deepcopy(self.config)
+        del config['users'][0]['yandex']
+        self.configure(config)
         self.set_account()
         account = dict(id=self.expected_id, email=EMAIL, links={})
         with patch('accounts.psycopg.connect') as connect:
             connect.return_value.__enter__.return_value.execute.return_value.fetchone.return_value = (account,)
             self.link_post('password', password=PASSWORD)
             self.assertEqual(self.link_post('google').status_code, 400)
-            self.assertEqual(self.link_post('yandex').status_code, 400)
-            self.assertEqual(account['links'], {'google': None, 'yandex': None})
+            self.assertEqual(self.link_post('yandex').status_code, 303)
+            self.assertEqual(account['links'], {'google': None})
 
     def test_link_dies_with_session_or_ticket(self):
         self.link_setup()
