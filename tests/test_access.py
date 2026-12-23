@@ -246,6 +246,21 @@ def test_atomic_claim_and_revoke(access):
         d.manage('invite')
 
 
+def test_offline_access_is_advertised_only_to_mcp():
+    origin = RESOURCE.removesuffix('/mcp')
+    local = Settings(RESOURCE, origin, origin + '/jwks')
+    app = create_app(local, data_dsn='fixture')
+    assert app.scopes == [SCOPE, DATA_SCOPE]
+    assert 'offline_access' in app.challenge
+
+    async def check():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=origin) as client:
+            response = await client.get(METADATA)
+            assert response.json()['scopes_supported'] == [SCOPE, DATA_SCOPE, 'offline_access']
+
+    asyncio.run(check())
+
+
 def test_mcp_authorization(access, monkeypatch):
     app = create_app(CONFIG, access.admit)
     bearer = offline_signer(app, monkeypatch)
