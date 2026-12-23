@@ -11,6 +11,7 @@ import jwt
 from accounts import random_id
 
 ISSUER = 'https://eda.ibiskander.ru'
+YANDEX_DOMAINS = ('yandex.ru', 'ya.ru', 'yandex.com', 'yandex.by', 'yandex.kz')
 ENDPOINTS = {
     'google': ('https://accounts.google.com/o/oauth2/v2/auth', 'https://oauth2.googleapis.com/token', 'openid'),
     'yandex': ('https://oauth.yandex.ru/authorize', 'https://oauth.yandex.ru/token', 'login:info'),
@@ -51,7 +52,7 @@ def trusted_email(name, profile):
         if profile.get('email_verified') is True and (
                 domain == 'gmail.com' or (isinstance(hosted, str) and hosted.lower() == domain)):
             return email
-    elif name == 'yandex' and domain in ('yandex.ru', 'ya.ru', 'yandex.com', 'yandex.by', 'yandex.kz'):
+    elif name == 'yandex' and domain in YANDEX_DOMAINS:
         emails = profile.get('emails')
         if isinstance(emails, list) and value in emails:
             return email

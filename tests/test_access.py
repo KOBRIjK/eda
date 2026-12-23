@@ -203,19 +203,39 @@ def test_social_link_session_conflicts_and_revocation(access):
             return c.execute('SELECT eda_linked_user(%s,%s,%s,%s)',
                              (ISSUER, method, sub, email)).fetchone()[0]
 
+    def replace(previous, sub, email, session=b'owner', expected='owner', method='yandex'):
+        with psycopg.connect(login) as c:
+            return c.execute('SELECT eda_login_methods(%s,%s,%s,%s,%s,%s,%s::timestamptz)',
+                             (ISSUER, session, expected, method, sub, email, previous)).fetchone()[0]
+
     assert not link(b'bad') and not link(b'owner') and not link(email=owner_mail)
     assert not link(b'owner', 'owner', sub=primary) and not lookup()
     with ThreadPoolExecutor(2) as pool:
         results = list(pool.map(link, [b'friend', b'friend']))
-    assert [r for r in results if r] == [dict(id=primary, email=MAIL, links={'google': address})]
+    saved, = [r for r in results if r]
+    assert saved['id'] == primary and saved['email'] == MAIL and saved['links'] == {'google': address}
+    assert not replace(saved['versions']['google'], 'social:' + '3'*64, 'third@gmail.com',
+                       b'friend', primary, 'google')
     with psycopg.connect(d.admin) as c:
         enable_social(c, password, role)
     assert not link(b'owner', 'owner') and not link(sub='social:' + '3'*64, email='other@gmail.com')
     assert not lookup(email=MAIL) and not lookup(sub=primary) and not lookup(method='yandex')
     assert lookup() == dict(id=primary, email=MAIL)
     assert d.admit(ISSUER, primary, MAIL) == friend
-    assert link(b'owner', 'owner', 'yandex', 'social:' + '4'*64, owner_mail)
+    original = link(b'owner', 'owner', 'yandex', 'social:' + '4'*64, owner_mail)
+    previous = original['versions']['yandex']
+    replacement = 'social:' + '5'*64
+    assert not link(b'owner', 'owner', 'yandex', replacement, 'new@ya.ru')
+    assert not replace(previous, candidate, 'new@ya.ru')
+    assert not replace(previous, replacement, address)
+    assert not replace(previous, replacement, 'new@ya.ru', b'invalid')
     assert lookup('social:' + '4'*64, owner_mail, 'yandex') == dict(id='owner', email=owner_mail)
+    changed = replace(previous, replacement, 'new@ya.ru')
+    assert changed['links'] == {'yandex': 'new@ya.ru'} and changed['versions']['yandex'] != previous
+    assert not replace(previous, 'social:' + '6'*64, 'older@ya.ru')
+    assert not lookup('social:' + '4'*64, owner_mail, 'yandex')
+    assert lookup(replacement, 'new@ya.ru', 'yandex') == dict(id='owner', email=owner_mail)
+    assert d.admit(ISSUER, 'owner', owner_mail) == owner
     with psycopg.connect(d.admin) as c:
         c.execute("UPDATE eda_web_sessions SET created_at=now()-interval '181 days'")
         c.execute('UPDATE users SET is_active=false WHERE id=%s', (friend,))
