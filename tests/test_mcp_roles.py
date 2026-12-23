@@ -113,6 +113,28 @@ def test_connector_keys_before_and_after_migration(database, monkeypatch):
             denied(c, "UPDATE connector_state SET value='{}'")
 
 
+def test_product_binding_under_local_logins(access, monkeypatch):
+    from eda_products import enable_products
+
+    d = access
+    with psycopg.connect(d.admin) as c:
+        enable_data(c, d.oauth_role)
+        enable_products(c, d.oauth_role)
+    dsns = provision_logins(d)
+    d.p.DATABASE_URL, d.m.DATABASE_URL = dsns['pantry'], dsns['meals']
+    for service in ('pantry', 'meals', 'fatsecret', 'lavka'):
+        with psycopg.connect(dsns[service]) as c:
+            denied(c, 'SELECT * FROM products')
+            denied(c, 'UPDATE products SET alias_of=NULL')
+    runtime(monkeypatch, 'pantry', d.p.DATABASE_URL)
+    stock = d.p.receive_stock([d.p.StockInput(name='Rice', unit='g')], 'one', 'test')['items'][0]
+    runtime(monkeypatch, 'meals', d.m.DATABASE_URL)
+    meal = d.m.Meal(name='Lunch', ingredients=[dict(name='RICE', grams='20'), dict(name='Milk')],
+                    nutrition=dict(calories_kcal='120', protein_g='4', fat_g='4', carbs_g='17'))
+    rice, milk = d.m.save_meals([meal], 'one')['items'][0]['ingredients']
+    assert milk['product_id'] != rice['product_id'] == stock['product_id']
+
+
 def test_original_login_cannot_switch_profile(access, monkeypatch):
     d = access
     with psycopg.connect(d.admin) as c:

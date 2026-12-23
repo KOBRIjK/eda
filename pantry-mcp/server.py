@@ -136,6 +136,7 @@ class Nutrition(BaseModel):
 
 class StockInput(BaseModel):
     name: str = Field(min_length=1, max_length=200)
+    product_id: str | None = Field(default=None, description='Проверить ID по справочнику профиля. При пропуске определяется по названию')
     quantity: str | None = Field(default=None, description='Число строкой, например 150.5; null = остаток неизвестен')
     unit: Literal['g', 'ml', 'pcs', 'pack']
     location: str = Field(default='не уточнено', max_length=200)
@@ -233,10 +234,14 @@ def receive_stock(items: list[StockInput], operation_key: str, reason: str) -> d
                        item.note, json.dumps(item.external_ids), 1, now(), Jsonb(nutrition)))
             c.execute('INSERT INTO events(operation_key,stock_id,action,before_quantity,after_quantity,reason,created_at,after_nutrition) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)',
                       (operation_key, stock_id, 'receive', None, qty, reason, now(), Jsonb(nutrition)))
-            result.append(row_dict(c.execute('SELECT * FROM stock WHERE id=%s', (stock_id,)).fetchone()))
+            saved = row_dict(c.execute('SELECT * FROM stock WHERE id=%s', (stock_id,)).fetchone())
+            if item.product_id is not None and item.product_id != saved.get('product_id'):
+                raise ValueError('Название партии не соответствует product_id. Проверьте справочник.')
+            result.append(saved)
         return result
     # Preserve fingerprints of requests made before nutrition was introduced.
-    payload_items = [i.model_dump(exclude={'nutrition'} if i.nutrition is None else set()) for i in items]
+    payload_items = [i.model_dump(exclude={k for k in ('nutrition', 'product_id') if getattr(i, k) is None})
+                     for i in items]
     return transaction(operation_key, {'kind': 'receive', 'items': payload_items, 'reason': reason}, apply)
 
 

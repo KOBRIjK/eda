@@ -113,6 +113,7 @@ def test_upgrade_preserves_old_meal_and_operation(service):
 
     payload = original.payload()
     payload['ingredients'][0].pop('nutrition')
+    payload['ingredients'][0].pop('product_id')
     old = s.transaction([payload], 'legacy', legacy_insert)['items'][0]
     assert 'status' not in old
     with pytest.raises(ValueError, match='схему'):
