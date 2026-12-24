@@ -77,6 +77,58 @@ def response(body):
     return reply
 
 
+def test_catalog_choices_require_sharing_and_follow_current_names(personal):
+    from psycopg import sql
+    from eda_products import enable_products
+    from eda_users import bind_user
+
+    d = personal
+
+    async def check(client):
+        tool = 'get_food_preferences'
+        # Admit both profiles. The real form and schema are tested in eda-web.
+        for headers in (d.friend, d.local):
+            assert await call(client, headers, tool) == {'available': False}
+        with psycopg.connect(d.admin) as c:
+            c.execute(sql.SQL("""
+                CREATE TABLE eda_food_preferences(user_id uuid PRIMARY KEY, allergies text[],
+                    preferences text[], unwanted text[], share_mcp boolean);
+                ALTER TABLE eda_food_preferences ENABLE ROW LEVEL SECURITY;
+                CREATE POLICY own ON eda_food_preferences USING (user_id=current_setting('eda.user_id')::uuid);
+                GRANT SELECT ON eda_food_preferences TO {};
+                INSERT INTO eda_food_preferences SELECT id, ARRAY['Ручной пункт'], ARRAY[]::text[],
+                    ARRAY[]::text[], local_owner FROM users
+            """).format(sql.Identifier(d.oauth_role)))
+            enable_products(c, d.oauth_role)
+        with as_user(d.owner), psycopg.connect(d.login) as c:
+            bind_user(c)
+            c.execute("""INSERT INTO eda_food_choices(list_name, category_id)
+                         SELECT 'allergies', category_id FROM food_categories WHERE name='Сыры'""")
+            c.execute("""INSERT INTO eda_food_choices(list_name, food_id)
+                         SELECT 'preferences', food_id FROM catalog_foods WHERE name='Банан'""")
+            with pytest.raises(psycopg.errors.UniqueViolation), c.transaction():
+                c.execute("""INSERT INTO eda_food_choices(list_name, food_id)
+                             SELECT 'unwanted', food_id FROM catalog_foods WHERE name='Банан'""")
+            with pytest.raises(psycopg.errors.CheckViolation), c.transaction():
+                c.execute("INSERT INTO eda_food_choices(list_name) VALUES ('allergies')")
+        with psycopg.connect(d.admin) as c:
+            enable_products(c, d.oauth_role)
+            c.execute("UPDATE catalog_foods SET name='Банан новый' WHERE name='Банан'")
+            c.execute("UPDATE food_categories SET name='Все сыры' WHERE name='Сыры'")
+        result = await call(client, d.local, tool)
+        assert result['preferences'] == ['Банан новый']
+        assert result['allergies'] == ['Ручной пункт', 'Вся категория «Молочные продукты и яйца › Все сыры» с подкатегориями']
+        assert [x['kind'] for x in result['catalog']] == ['category', 'food']
+        assert all(set(x) == {'id', 'kind', 'name', 'list_name', 'path'} for x in result['catalog'])
+        assert await call(client, d.friend, tool) == {'available': False}
+        with psycopg.connect(d.admin) as c:
+            c.execute('UPDATE eda_food_preferences SET share_mcp = NOT share_mcp')
+        assert await call(client, d.local, tool) == {'available': False}
+        assert 'catalog' not in await call(client, d.friend, tool)
+
+    exercise(d, check)
+
+
 def test_lavka_is_local_only(personal):
     from yandex_lavka_mcp.server import mcp as lavka
 
