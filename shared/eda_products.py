@@ -99,6 +99,58 @@ def install_catalog(c, schema, login):
         seed_catalog(c)
 
 
+def enable_diet_catalog(c, role):
+    """Whichever feature is installed last connects the two optional schemas."""
+    if not c.execute("""SELECT to_regclass(format('%I.eda_food_preferences', current_schema())) IS NOT NULL
+                           AND to_regclass(format('%I.catalog_foods', current_schema())) IS NOT NULL""").fetchone()[0]:
+        return
+    schema = sql.Identifier(c.execute('SELECT current_schema()').fetchone()[0])
+    c.execute(sql.SQL("""
+        CREATE TABLE IF NOT EXISTS {s}.eda_food_choices (
+            user_id uuid NOT NULL REFERENCES {s}.eda_food_preferences(user_id)
+                DEFAULT NULLIF(current_setting('eda.user_id', true),'')::uuid,
+            list_name text NOT NULL CHECK (list_name IN ('allergies', 'preferences', 'unwanted')),
+            food_id uuid REFERENCES {s}.catalog_foods,
+            category_id uuid REFERENCES {s}.food_categories,
+            CHECK (num_nonnulls(food_id, category_id) = 1),
+            UNIQUE (user_id, food_id),
+            UNIQUE (user_id, category_id)
+        );
+        ALTER TABLE {s}.eda_food_choices ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE {s}.eda_food_choices FORCE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS own_food_choices ON {s}.eda_food_choices;
+        CREATE POLICY own_food_choices ON {s}.eda_food_choices TO {login}
+            USING (user_id = (SELECT id FROM {s}.users WHERE is_active))
+            WITH CHECK (user_id = (SELECT id FROM {s}.users WHERE is_active));
+        REVOKE ALL ON {s}.eda_food_choices FROM PUBLIC, {login};
+        GRANT SELECT, INSERT (list_name, food_id, category_id), DELETE
+            ON {s}.eda_food_choices TO {login}
+    """).format(s=schema, login=sql.Identifier(role)))
+
+
+def diet_catalog_available(c):
+    return c.execute("""SELECT row_security_active(to_regclass(
+        format('%I.eda_food_choices', current_schema()))) AS ready""").fetchone()['ready']
+
+
+def diet_choices(c):
+    """Resolve current public names without exposing the profile ID or private aliases."""
+    return c.execute("""
+        WITH RECURSIVE tree AS (
+            SELECT category_id, name, name AS path FROM food_categories WHERE parent_id IS NULL
+            UNION ALL
+            SELECT ch.category_id, ch.name, tree.path || ' › ' || ch.name
+            FROM food_categories ch JOIN tree ON ch.parent_id=tree.category_id
+        )
+        SELECT d.list_name, CASE WHEN d.food_id IS NULL THEN 'category' ELSE 'food' END AS kind,
+               coalesce(d.food_id, d.category_id)::text AS id, coalesce(f.name, t.name) AS name, t.path
+        FROM eda_food_choices d LEFT JOIN catalog_foods f ON f.food_id=d.food_id
+        JOIN tree t ON t.category_id=coalesce(d.category_id, f.category_id)
+        WHERE d.user_id=current_setting('eda.user_id')::uuid
+        ORDER BY kind, t.path, f.name
+    """).fetchall()
+
+
 def enable_products(c, role):
     if access_role(c, role) != (True,):
         raise RuntimeError('Expected the restricted access login')
@@ -173,6 +225,7 @@ def enable_products(c, role):
         REVOKE ALL ON FUNCTION {s}.eda_bind_product() FROM PUBLIC;
     """).format(s=schema, login=sql.Identifier(role)))
     install_catalog(c, schema, sql.Identifier(role))
+    enable_diet_catalog(c, role)
     for table in ('stock', 'meal_ingredients'):
         fk = table + '_profile_product_fkey'
         c.execute(sql.SQL("""
