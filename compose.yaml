@@ -6,6 +6,11 @@ x-admin: &admin
   EDA_MCP_ADMIN: '1'
   EDA_DATABASE_URL: postgresql://eda:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/eda
 
+x-invitation-mail: &invitation-mail
+  EDA_REGISTRATION_ENABLED: ${EDA_REGISTRATION_ENABLED:-0}
+  EDA_GMAIL_ADDRESS: ${EDA_GMAIL_ADDRESS:-}
+  EDA_GMAIL_APP_PASSWORD: ${EDA_GMAIL_APP_PASSWORD:-}
+
 x-app: &app
   image: eda-mcp:local
   build:
@@ -56,6 +61,7 @@ services:
           create_host_path: false
     environment:
       EDA_IDENTITY_PASSWORD: ${EDA_IDENTITY_PASSWORD:-}
+      EDA_REGISTRATION_ENABLED: ${EDA_REGISTRATION_ENABLED:-0}
       GOOGLE_CLIENT_ID: ${EDA_GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${EDA_GOOGLE_CLIENT_SECRET:-}
       YANDEX_CLIENT_ID: ${EDA_YANDEX_CLIENT_ID:-}
@@ -162,7 +168,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      <<: *admin
+      <<: [*admin, *invitation-mail]
       EDA_PANTRY_PASSWORD: ${EDA_PANTRY_PASSWORD:-}
       EDA_MEALS_PASSWORD: ${EDA_MEALS_PASSWORD:-}
       EDA_FATSECRET_PASSWORD: ${EDA_FATSECRET_PASSWORD:-}
@@ -181,6 +187,7 @@ services:
       pantry:
         condition: service_healthy
     environment:
+      <<: *invitation-mail
       EDA_ACCOUNT_ENABLED: ${EDA_ACCOUNT_ENABLED:-0}
       EDA_OAUTH_FATSECRET_ENABLED: ${EDA_OAUTH_FATSECRET_ENABLED:-0}
       EDA_LINK_CLIENT_ID: ${EDA_LINK_CLIENT_ID:-}

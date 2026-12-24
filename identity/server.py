@@ -18,6 +18,7 @@ from starlette.routing import Route
 
 import social
 from linking import Linking, PATH as LINKS_PATH
+from registration import Registration, PATH as REGISTER_PATH
 from accounts import Accounts, binding, load, random_id
 from oauth import BROWSER, CHATGPT, LAVKA, MAIN, FLOW_COOKIE, ISSUER, Issuer, Temporary, error, unique
 
@@ -81,6 +82,9 @@ class Login:
         self.attempts = PasswordAttempts()
         self.slots = asyncio.Semaphore(2)
         self.linking = Linking(self, page)
+        self.registration = None
+        if self.identity_password and env.get('EDA_REGISTRATION_ENABLED') == '1':
+            self.registration = Registration(self, templates.get_template('register.html'))
 
     def consent_value(self, session, expires):
         key = self.issuer.accounts.config['cookieKey'].encode()
@@ -109,12 +113,13 @@ class Login:
         return await run_in_threadpool(accounts.consent, self.identity_password, *principal, key, approve, expiry)
 
     def signed_in(self, flow, user, response):
-        flow['subject'], flow['email'] = user['id'], user['email']
-        flow['csrf'] = random_id()
-        flow.pop('social', None)
-        flow.pop('decision', None)
         session = (user['id'], random_id(), user['email'])
-        flow['authenticated'] = session[1]
+        if flow is not None:
+            flow['subject'], flow['email'] = user['id'], user['email']
+            flow['csrf'] = random_id()
+            flow.pop('social', None)
+            flow.pop('decision', None)
+            flow['authenticated'] = session[1]
         sid = self.sessions.put(session)
         response.set_cookie(SESSION, sid, max_age=1800, secure=True, httponly=True, samesite='lax')
         return response
@@ -148,7 +153,7 @@ class Login:
                     flow = dict(flow, params=params.model_copy(update={'scopes': scopes}))
                 return page('consent', flow=flow, email=session[2], resume=saved,
                             remember=bool(self.identity_password) and rememberable(flow))
-            return page('login', flow=flow, providers=self.providers)
+            return page('login', flow=flow, providers=self.providers, registration=bool(self.registration))
 
         form = await request.form()
         if not unique(form) or form.get('uid') != flow['csrf']:
@@ -192,18 +197,28 @@ class Login:
         if limited:
             return limited
         if not user:
-            response = page('login', flow=flow, providers=self.providers, failed=True)
+            response = page('login', flow=flow, providers=self.providers, failed=True,
+                            registration=bool(self.registration))
             response.status_code = 401
             return response
         return self.signed_in(flow, user, RedirectResponse('/login', 303))
 
-    async def check_password(self, request, ticket, email, password):
+    def password_limit(self, request, ticket, email):
         if self.slots.locked() or not self.attempts.reserve(
                 time.monotonic(), email, ticket, request.headers.get('x-eda-client-ip', '')):
-            return None, HTMLResponse('Слишком много попыток. Повторите через минуту.', 429,
-                                      headers={'Retry-After': '60'})
-        async with self.slots:
-            return await run_in_threadpool(self.issuer.accounts.authenticate, email, password), None
+            return HTMLResponse('Слишком много попыток. Повторите через минуту.', 429,
+                                headers={'Retry-After': '60'})
+
+    async def check_password(self, request, ticket, email, password):
+        limited = self.password_limit(request, ticket, email)
+        if limited:
+            return None, limited
+        try:
+            async with self.slots:
+                database = self.identity_password if self.registration else None
+                return await run_in_threadpool(self.issuer.accounts.authenticate, email, password, database, ISSUER), None
+        except psycopg.Error:
+            return None, HTMLResponse('Вход временно недоступен. Попробуйте позже.', 503)
 
     async def callback(self, request):
         linked = await self.linking.callback(request)
@@ -273,6 +288,8 @@ def create_app(config, env=None, transport=None):
         Route('/.well-known/oauth-authorization-server', issuer.discovery),
         Route('/.well-known/openid-configuration', issuer.discovery),
     ])
+    if login.registration:
+        app.add_route(REGISTER_PATH, login.registration.handle, methods=['GET', 'POST'])
 
     async def guard(request, call_next):
         try:
@@ -292,10 +309,14 @@ def create_app(config, env=None, transport=None):
         response.headers.update({
             'Cache-Control': 'no-store',
             # no-referrer makes browsers send Origin: null on form POSTs.
-            'Referrer-Policy': 'same-origin' if request.url.path in ('/login', '/session/end', LINKS_PATH) else 'no-referrer',
+            'Referrer-Policy': 'same-origin' if request.url.path in ('/login', '/session/end', LINKS_PATH, REGISTER_PATH) else 'no-referrer',
             'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
             'X-Content-Type-Options': 'nosniff',
         })
+        if request.url.path == REGISTER_PATH:
+            response.headers['Content-Security-Policy'] += "; form-action 'self'"
+            if hasattr(request.state, 'registration_nonce'):
+                response.headers['Content-Security-Policy'] += f"; script-src 'nonce-{request.state.registration_nonce}'"
         return response
 
     app.add_middleware(BaseHTTPMiddleware, dispatch=guard)
