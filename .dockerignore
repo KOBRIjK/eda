@@ -46,6 +46,7 @@
 !shared/eda_mcp_roles.py
 !shared/eda_oauth.py
 !shared/eda_products.py
+!shared/foods.csv
 !shared/eda_refresh.py
 !shared/eda_state.py
 !shared/eda_users.py

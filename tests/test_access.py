@@ -448,6 +448,53 @@ def test_product_directory_upgrade_and_replay(access):
                 c.execute('UPDATE products SET alias_of=%s', (product,))
 
 
+def test_shared_foods_required_nutrition_owner_and_hierarchy(access):
+    from eda_products import enable_products
+
+    d = access
+    d.manage('invite')
+    d.manage('invite-owner', 'owner@example.invalid')
+    with psycopg.connect(d.admin) as c:
+        enable_data(c, d.oauth_role)
+        enable_products(c, d.oauth_role)
+    with psycopg.connect(d.login) as c:
+        assert not c.execute('SELECT * FROM catalog_foods').fetchall()
+        owner = c.execute("SELECT eda_admit_data(%s,'owner','owner@example.invalid')", (ISSUER,)).fetchone()[0]
+        guest = c.execute("SELECT eda_admit_data(%s,'friend',%s)", (ISSUER, MAIL)).fetchone()[0]
+    with as_user(owner), psycopg.connect(d.login) as c:
+        bind_user(c)
+        assert c.execute("SELECT count(*) FROM catalog_foods").fetchone()[0] == 164
+        assert c.execute("SELECT calories_kcal FROM catalog_foods WHERE name='Банан'").fetchone() == (89,)
+        root = c.execute("INSERT INTO food_categories(name) VALUES ('Тест') RETURNING category_id").fetchone()[0]
+        leaf = c.execute("INSERT INTO food_categories(name,parent_id) VALUES ('Лист',%s) RETURNING category_id",
+                         (root,)).fetchone()[0]
+        with pytest.raises(psycopg.errors.CheckViolation), c.transaction():
+            c.execute('UPDATE food_categories SET parent_id=%s WHERE category_id=%s', (leaf, root))
+        with pytest.raises(psycopg.errors.UniqueViolation), c.transaction():
+            c.execute("INSERT INTO food_categories(name) VALUES (' тест ')")
+        for value in (None, -1, 101):
+            with pytest.raises(psycopg.IntegrityError), c.transaction():
+                c.execute("UPDATE catalog_foods SET protein_g=%s WHERE name='Банан'", (value,))
+        c.execute("UPDATE catalog_foods SET name='Банан спелый', category_id=%s WHERE name='Банан'", (leaf,))
+    with psycopg.connect(d.admin) as c:
+        enable_products(c, d.oauth_role)
+    with as_user(guest), psycopg.connect(d.login) as c:
+        bind_user(c)
+        assert c.execute("SELECT category_id FROM catalog_foods WHERE name='Банан спелый'").fetchone() == (leaf,)
+        assert not c.execute("UPDATE catalog_foods SET fat_g=0").rowcount
+        assert not c.execute("UPDATE food_categories SET name='Замена'").rowcount
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), c.transaction():
+            c.execute("INSERT INTO food_categories(name) VALUES ('Ещё')")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), c.transaction():
+            c.execute("""INSERT INTO catalog_foods(name,category_id,calories_kcal,protein_g,fat_g,carbs_g,source)
+                         VALUES ('Ещё',%s,0,0,0,0,'тест')""", (leaf,))
+    d.manage('revoke')
+    with as_user(guest), psycopg.connect(d.login) as c:
+        with pytest.raises(PermissionError):
+            bind_user(c)
+        assert not c.execute("SELECT * FROM catalog_foods").fetchall()
+
+
 def test_data_permissions_and_revocation(access):
     d = access
     d.manage('invite')

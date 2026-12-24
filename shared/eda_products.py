@@ -1,8 +1,102 @@
-"""Install the per-profile product directory explicitly, including existing names."""
+"""One curated catalog. Receipt and recipe names remain private to each profile."""
+import csv
+from pathlib import Path
+
 from psycopg import sql
 
 from eda_invites import access_role
 from eda_users import local_owner
+
+
+def seed_catalog(c):
+    """Only on first installation. Never reset owner edits on subsequent upgrades."""
+    categories = {}
+    with Path(__file__).with_name('foods.csv').open(encoding='utf-8', newline='') as source:
+        for row in csv.DictReader(source):
+            path = ()
+            for name in row['category'].split('/'):
+                parent = categories.get(path)
+                path += (name,)
+                if path not in categories:
+                    categories[path] = c.execute(
+                        'INSERT INTO food_categories(name, parent_id) VALUES (%s,%s) RETURNING category_id',
+                        (name, parent)).fetchone()[0]
+            c.execute("""INSERT INTO catalog_foods
+                         (category_id,name,calories_kcal,protein_g,fat_g,carbs_g,source)
+                         VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+                      (categories[path], row['name'], row['calories_kcal'], row['protein_g'],
+                       row['fat_g'], row['carbs_g'], 'USDA SR Legacy · FDC ' + row['fdc_id']))
+
+
+def install_catalog(c, schema, login):
+    first_install = not c.execute("""SELECT to_regclass(
+        format('%I.catalog_foods', current_schema()))""").fetchone()[0]
+    c.execute(sql.SQL("""
+        CREATE TABLE IF NOT EXISTS {s}.food_categories (
+            category_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+            parent_id uuid REFERENCES {s}.food_categories,
+            name text NOT NULL CHECK (length(name) BETWEEN 1 AND 100),
+            name_key text GENERATED ALWAYS AS ({s}.eda_product_key(name)) STORED,
+            revision integer NOT NULL DEFAULT 1,
+            UNIQUE NULLS NOT DISTINCT (parent_id, name_key),
+            CHECK (name_key <> '' AND parent_id IS DISTINCT FROM category_id)
+        );
+        CREATE OR REPLACE FUNCTION {s}.eda_check_category() RETURNS trigger
+            LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $body$
+        BEGIN
+            PERFORM pg_advisory_xact_lock(734216093::bigint);
+            IF EXISTS (
+                WITH RECURSIVE parents(id) AS (
+                    SELECT NEW.parent_id UNION
+                    SELECT c.parent_id FROM {s}.food_categories c JOIN parents p ON c.category_id=p.id
+                )
+                SELECT 1 FROM parents WHERE id=NEW.category_id
+            ) THEN
+                RAISE EXCEPTION 'Category cycle' USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $body$;
+        CREATE OR REPLACE TRIGGER check_category AFTER INSERT OR UPDATE OF parent_id ON {s}.food_categories
+            FOR EACH ROW EXECUTE FUNCTION {s}.eda_check_category();
+        CREATE TABLE IF NOT EXISTS {s}.catalog_foods (
+            food_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+            category_id uuid NOT NULL REFERENCES {s}.food_categories,
+            name text NOT NULL CHECK (length(name) BETWEEN 1 AND 200),
+            name_key text GENERATED ALWAYS AS ({s}.eda_product_key(name)) STORED UNIQUE,
+            calories_kcal numeric(10,6) NOT NULL CHECK (calories_kcal BETWEEN 0 AND 1000),
+            protein_g numeric(10,6) NOT NULL CHECK (protein_g BETWEEN 0 AND 100),
+            fat_g numeric(10,6) NOT NULL CHECK (fat_g BETWEEN 0 AND 100),
+            carbs_g numeric(10,6) NOT NULL CHECK (carbs_g BETWEEN 0 AND 100),
+            source text NOT NULL CHECK (length(source) <= 200 AND {s}.eda_product_key(source) <> ''),
+            revision integer NOT NULL DEFAULT 1,
+            CHECK (name_key <> '')
+        );
+        CREATE INDEX IF NOT EXISTS catalog_by_category ON {s}.catalog_foods(category_id);
+        ALTER TABLE {s}.products ADD COLUMN IF NOT EXISTS food_id uuid REFERENCES {s}.catalog_foods;
+        GRANT UPDATE (food_id) ON {s}.products TO {login};
+        CREATE INDEX IF NOT EXISTS products_by_food ON {s}.products(user_id, food_id);
+        REVOKE ALL ON {s}.food_categories, {s}.catalog_foods FROM PUBLIC, {login};
+        GRANT SELECT (local_owner, is_admin) ON {s}.users TO {login};
+        GRANT SELECT, INSERT (name, parent_id), UPDATE (name, parent_id, revision)
+            ON {s}.food_categories TO {login};
+        GRANT SELECT, INSERT (name, category_id, calories_kcal, protein_g, fat_g, carbs_g, source),
+            UPDATE (name, category_id, calories_kcal, protein_g, fat_g, carbs_g, source, revision)
+            ON {s}.catalog_foods TO {login};
+    """).format(s=schema, login=login))
+    for table in ('food_categories', 'catalog_foods'):
+        c.execute(sql.SQL("""
+            ALTER TABLE {s}.{table} ENABLE ROW LEVEL SECURITY;
+            ALTER TABLE {s}.{table} FORCE ROW LEVEL SECURITY;
+            DROP POLICY IF EXISTS catalog_read ON {s}.{table};
+            DROP POLICY IF EXISTS catalog_manage ON {s}.{table};
+            CREATE POLICY catalog_read ON {s}.{table} FOR SELECT TO {login}
+                USING (EXISTS (SELECT 1 FROM {s}.users WHERE is_active));
+            CREATE POLICY catalog_manage ON {s}.{table} TO {login}
+                USING (EXISTS (SELECT 1 FROM {s}.users WHERE is_active AND local_owner AND is_admin));
+        """).format(s=schema, table=sql.Identifier(table), login=login))
+    if first_install:
+        seed_catalog(c)
 
 
 def enable_products(c, role):
@@ -78,6 +172,7 @@ def enable_products(c, role):
         $body$;
         REVOKE ALL ON FUNCTION {s}.eda_bind_product() FROM PUBLIC;
     """).format(s=schema, login=sql.Identifier(role)))
+    install_catalog(c, schema, sql.Identifier(role))
     for table in ('stock', 'meal_ingredients'):
         fk = table + '_profile_product_fkey'
         c.execute(sql.SQL("""
