@@ -564,8 +564,30 @@ def test_authenticated_pantry_and_meals(access, monkeypatch):
         assert {t['name'] for t in tools} == {
             'account_status', 'pantry_status', 'list_stock', 'stock_history', 'receive_stock',
             'calculate_stock_nutrition', 'set_stock_nutrition', 'change_stock',
-            'meals_status', 'get_meal', 'list_meals', 'save_meals'}
+            'meals_status', 'get_meal', 'list_meals', 'save_meals', 'get_food_preferences'}
         assert all('user_id' not in t['inputSchema']['properties'] for t in tools)
+        tool = next(t for t in tools if t['name'] == 'get_food_preferences')
+        assert tool['annotations']['readOnlyHint'] and not tool['inputSchema']['properties']
+        assert await call(a, 'get_food_preferences') == {'available': False}
+        # Minimal fixture for the optional eda-web schema. Never expose rows without RLS.
+        with psycopg.connect(d.admin) as c:
+            c.execute(sql.SQL("""
+                CREATE TABLE eda_food_preferences(user_id uuid PRIMARY KEY, allergies text[],
+                    preferences text[], unwanted text[], share_mcp boolean);
+                GRANT SELECT ON eda_food_preferences TO {}
+            """).format(sql.Identifier(d.oauth_role)))
+            c.execute("INSERT INTO eda_food_preferences VALUES (%s, %s, %s, %s, true)",
+                      (first_id, ['Соя'], ['Суп'], ['Лук']))
+        assert await call(a, 'get_food_preferences') == {'available': False}
+        with psycopg.connect(d.admin) as c:
+            c.execute("""ALTER TABLE eda_food_preferences ENABLE ROW LEVEL SECURITY;
+                CREATE POLICY own ON eda_food_preferences USING (user_id=current_setting('eda.user_id')::uuid)""")
+        assert await call(a, 'get_food_preferences') == {
+            'available': True, 'allergies': ['Соя'], 'preferences': ['Суп'], 'unwanted': ['Лук']}
+        assert await call(b, 'get_food_preferences') == {'available': False}
+        with psycopg.connect(d.admin) as c:
+            c.execute("UPDATE eda_food_preferences SET share_mcp=false")
+        assert await call(a, 'get_food_preferences') == {'available': False}
         assert (await call(owner, 'list_stock'))['items'] == local
         assert (await call(a, 'pantry_status'))['stock_batches'] == 0
         assert (await call(b, 'meals_status'))['count'] == 0
