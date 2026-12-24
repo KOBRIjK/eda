@@ -13,6 +13,7 @@ from starlette.testclient import TestClient
 
 import social
 from accounts import Accounts, add_user, binding, initial, random_id
+from registration import PATH as REGISTER, TICKET as REGISTRATION
 from eda_oauth import BearerGate, Settings
 from linking import ACCOUNT, PATH, TICKET
 from oauth import BROWSER, ISSUER, MAIN, LAVKA
@@ -86,7 +87,7 @@ class LoginTest(unittest.TestCase):
         self.store = self.enterContext(patch.object(Accounts, 'consent', side_effect=consent))
         self.configure(self.config)
 
-    def configure(self, config, *, database=True):
+    def configure(self, config, *, database=True, registration=False):
         env = dict(GOOGLE_CLIENT_ID='google', GOOGLE_CLIENT_SECRET=random_id(),
                    YANDEX_CLIENT_ID='yandex', YANDEX_CLIENT_SECRET=random_id())
         self.profile = {}
@@ -94,6 +95,8 @@ class LoginTest(unittest.TestCase):
         self.expected_id = self.user['id']
         if database:
             env['EDA_IDENTITY_PASSWORD'] = random_id()
+        if registration:
+            env['EDA_REGISTRATION_ENABLED'] = '1'
         self.subject, self.yandex_client = '123', 'yandex'
         app = create_app(config, env, httpx.MockTransport(self.external))
         self.web = self.enterContext(TestClient(app, base_url=ISSUER, follow_redirects=False))
@@ -175,6 +178,67 @@ class LoginTest(unittest.TestCase):
 
     def test_password(self):
         self.verify_flow('password')
+
+    def test_registration_uses_only_mailed_address_and_requires_fresh_consent(self):
+        self.assertEqual(self.web.get(REGISTER).status_code, 404)
+        self.configure(self.config, registration=True)
+        self.begin()
+        address = 'new@example.org'
+        subject = 'password:' + str(uuid4())
+        first = self.web.get(REGISTER)
+        self.assertIn("script-src 'nonce-", first.headers['content-security-policy'])
+        self.assertEqual(first.headers['cache-control'], 'no-store')
+        code = 'a' * 64
+        data = dict(code=ISSUER + REGISTER + '#' + code)
+        with patch.object(Accounts, 'registration_email', return_value=address) as lookup, \
+                patch.object(Accounts, 'register', return_value=dict(id=subject, email=address)) as save:
+            self.assertEqual(self.web.post(REGISTER, data=data).status_code, 400)
+            self.assertEqual(self.web.post(REGISTER, headers=ORIGIN, data={'code':'bad'}).status_code, 400)
+            lookup.assert_not_called()
+            form = self.web.post(REGISTER, headers=ORIGIN, data=data)
+            self.assertTrue(address in form.text and code not in form.text)
+            self.assertEqual(len(lookup.call_args.args[-1]), 32)
+            self.assertIn(REGISTRATION, self.web.cookies)
+            fields = dict(uid=csrf(form), password=PASSWORD, repeat=PASSWORD)
+            for change in (dict(uid='wrong'), dict(email=EMAIL), dict(password='x', repeat='x'),
+                           dict(repeat='different'), dict(password='X'*257, repeat='X'*257)):
+                response = self.web.post(REGISTER, headers=ORIGIN, data={**fields, **change})
+                self.assertEqual(response.status_code, 400)
+                self.assertTrue(PASSWORD not in response.text)
+            save.assert_not_called()
+            result = self.web.post(REGISTER, headers=ORIGIN, data=fields)
+            self.assertIn('/account/login', result.text)
+            self.assertTrue(save.call_args.args[-2:] == (address, PASSWORD))
+            self.assertNotIn(REGISTRATION, self.web.cookies)
+            self.assertEqual(self.web.post(REGISTER, headers=ORIGIN, data=fields).status_code, 400)
+            self.assertEqual(save.call_count, 1)
+            self.assertEqual(self.web.get('/login').headers['location'], '/account')
+            self.assertEqual(self.web.get('/auth', params=self.params).status_code, 302)
+            consent = self.web.get('/login')
+            self.assertIn(address, consent.text)
+            self.assertIn('value="allow"', consent.text)
+            self.assertFalse(self.saved)
+
+    def test_registration_password_round_trip_and_config_priority(self):
+        accounts = Accounts(self.config)
+        address = 'guest@example.org'
+        principal = 'password:' + str(uuid4())
+        with patch.object(accounts, 'connect') as connect:
+            query = connect.return_value.__enter__.return_value.execute
+            query.return_value.fetchone.return_value = (EMAIL,)
+            self.assertIsNone(accounts.registration_email('db', ISSUER, b'proof'))
+            self.assertIsNone(accounts.register('db', ISSUER, b'proof', EMAIL, PASSWORD))
+            query.return_value.fetchone.return_value = (principal,)
+            user = accounts.register('db', ISSUER, b'proof', address, PASSWORD)
+            self.assertTrue(accounts.known(user) and accounts.has_password(user['id']))
+            salt, verifier = query.call_args.args[1][-2:]
+            self.assertTrue(len(verifier) == 128 and verifier != PASSWORD)
+            query.return_value.fetchone.return_value = (dict(**user, salt=salt, hash=verifier),)
+            self.assertEqual(accounts.authenticate(address.upper(), PASSWORD, 'db', ISSUER), user)
+            self.assertIsNone(accounts.authenticate(address, 'wrong', 'db', ISSUER))
+            query.reset_mock()
+            self.assertEqual(accounts.authenticate(EMAIL, PASSWORD, 'db', ISSUER)['id'], self.user['id'])
+            query.assert_not_called()
 
     def test_account_pkce_cookie_survives_identity_login_and_logout(self):
         # Account.start stores state and verifier here before redirecting to /auth.

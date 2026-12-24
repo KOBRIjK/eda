@@ -73,7 +73,10 @@ class Accounts:
         local = self.users.get(user['id'])
         if local:
             return local['email'] == user['email']
-        return user['id'].startswith('social:') and user['email'] not in self.emails
+        return user['id'].startswith(('social:', 'password:')) and user['email'] not in self.emails
+
+    def has_password(self, subject):
+        return subject in self.users or subject.startswith('password:')
 
     def consent_key(self, issuer, subject, email, client, redirect, resource, scopes):
         context = ['consent-v2', issuer, subject, email, client, redirect, resource, sorted(set(scopes))]
@@ -120,12 +123,33 @@ class Accounts:
         if allowed:
             return dict(id=candidate, email=email)
 
-    def authenticate(self, email, password):
-        user = self.emails.get(email.strip().lower())
+    def registration_email(self, database, issuer, proof):
+        with self.connect(database) as c:
+            email = c.execute('SELECT public.eda_registration_email(%s,%s)', (issuer, proof)).fetchone()[0]
+        if email and email not in self.emails:
+            return email
+
+    def register(self, database, issuer, proof, email, password):
+        if email in self.emails or not 14 <= len(password) <= 256:
+            return None
+        salt = random_id()
+        verifier = derive(password, salt)
+        with self.connect(database) as c:
+            subject = c.execute('SELECT public.eda_register(%s,%s,%s,%s,%s)',
+                                (issuer, email, proof, salt, verifier)).fetchone()[0]
+        if subject:
+            return dict(id=subject, email=email)
+
+    def authenticate(self, email, password, database=None, issuer=None):
+        email = email.strip().lower()
+        user = self.emails.get(email)
+        if not user and database and len(email) <= 254:
+            with self.connect(database) as c:
+                user = c.execute('SELECT public.eda_password_user(%s,%s)', (issuer, email)).fetchone()[0]
         expected = user['hash'] if user else '0' * 128
         actual = derive(password, user['salt'] if user else self.config['bindingKey'])
-        if hmac.compare_digest(actual, expected):
-            return user
+        if hmac.compare_digest(actual, expected) and user:
+            return dict(id=user['id'], email=user['email'])
 
 
 def load(path):

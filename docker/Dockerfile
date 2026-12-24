@@ -14,6 +14,7 @@ COPY pantry-mcp/server.py pantry-mcp/migrate.py pantry-mcp/migrate_owner.py /app
 COPY shared/eda_state.py shared/eda_users.py shared/eda_access.py shared/eda_oauth.py shared/eda_lavka.py shared/eda_invites.py shared/eda_fatsecret_setup.py /app/
 COPY shared/eda_refresh.py shared/eda_mcp_roles.py shared/eda_local_mcp.py shared/eda_workers.py shared/eda_products.py /app/
 COPY shared/foods.csv /app/
+COPY shared/eda_mail.py shared/eda_registration.py /app/
 COPY yandex-lavka-mcp/scripts/import_cookies.py /sources/lavka/scripts/
 COPY meals-mcp/server.py meals-mcp/nutrition.py meals-mcp/backfill.py /app/meals/
 USER app

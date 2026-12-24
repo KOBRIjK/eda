@@ -1,4 +1,4 @@
-"""Local CLI administration of invitations. No MCP tools or unsolicited messages."""
+"""Local CLI administration of invitations. No MCP tools."""
 import os
 import re
 import sys
@@ -8,6 +8,7 @@ import psycopg
 from psycopg import sql
 
 from eda_users import has_users, local_owner
+import eda_registration
 
 ROLE = 'eda_access'
 
@@ -288,6 +289,7 @@ def enable_social(c, password, role='eda_identity'):
         GRANT USAGE ON SCHEMA {s} TO {login};
         GRANT EXECUTE ON FUNCTION {s}.eda_social_allowed(text,text,text) TO {login}
     """).format(s=schema, login=login))
+    eda_registration.install(c, schema, login)
 
 
 def enable_data(c, role=ROLE):
@@ -389,6 +391,8 @@ def revoke_consent(c, email, client):
 
 def main():
     try:
+        import eda_mail
+        code = None
         action, = sys.argv[1:]
         if action == 'setup-mcp':
             from eda_mcp_roles import provision
@@ -436,7 +440,14 @@ def main():
                 enable_products(c, ROLE)
                 result = 'Product directory ready'
             else:
-                result = manage(c, action, input('Email: ').strip(), issuer)
+                email = normalize_email(input('Email: ').strip())
+                result = manage(c, action, email, issuer)
+                if action == 'invite' and eda_mail.enabled():
+                    code = c.execute('SELECT eda_issue_registration(%s,%s)', (email, issuer)).fetchone()[0]
+        if code:
+            if not eda_mail.send_invitation(email, issuer.rstrip('/'), code):
+                raise SystemExit('Invitation saved. Gmail submission unconfirmed. Check settings and renew.')
+            result = 'Invitation saved and accepted by Gmail'
     except Exception:
         raise SystemExit('Access operation failed. Check owner migration, configuration and invitation status.') from None
     print(result)

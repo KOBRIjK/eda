@@ -27,6 +27,7 @@
 !identity/admin.py
 !identity/linking.py
 !identity/oauth.py
+!identity/registration.py
 !identity/server.py
 !identity/social.py
 !identity/test_identity.py
@@ -42,6 +43,8 @@
 !shared/eda_fatsecret_setup.py
 !shared/eda_invites.py
 !shared/eda_lavka.py
+!shared/eda_mail.py
+!shared/eda_registration.py
 !shared/eda_local_mcp.py
 !shared/eda_mcp_roles.py
 !shared/eda_oauth.py

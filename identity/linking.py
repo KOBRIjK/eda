@@ -82,7 +82,7 @@ class Linking:
             flow.pop('pending')
             flow['error'] = EXPIRED
         response = self.page('links', account=account, providers=list(self.login.providers),
-                             password=account['id'] in self.accounts.users,
+                             password=self.accounts.has_password(account['id']),
                              primary=primary_method(account),
                              pending=flow.get('pending'), csrf=flow['csrf'],
                              error=flow.pop('error', None), notice=flow.pop('notice', None))
@@ -114,7 +114,7 @@ class Linking:
         if pending:
             if action == 'cancel':
                 return RedirectResponse(PATH, 303)
-            if (action != 'allow' or account['id'] not in self.accounts.users
+            if (action != 'allow' or not self.accounts.has_password(account['id'])
                     or not account['links'].get(pending['name'])
                     or pending['previous'] != account['versions'].get(pending['name'])):
                 return self.failure(EXPIRED)
@@ -136,7 +136,7 @@ class Linking:
             return self.failure(EXPIRED)
         replacing = action != name
         if replacing:
-            if (account['id'] not in self.accounts.users or not account['links'].get(name)
+            if (not self.accounts.has_password(account['id']) or not account['links'].get(name)
                     or not account.get('versions', {}).get(name)):
                 return self.failure(EXPIRED)
         elif name in account['links']:

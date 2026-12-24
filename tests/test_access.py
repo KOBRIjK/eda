@@ -1,5 +1,6 @@
 """Only synthetic credentials, offline JWKS and disposable PostgreSQL schemas."""
 import asyncio
+import hashlib
 import json
 import secrets
 import time
@@ -78,6 +79,107 @@ def test_limited_login_expiry_and_owner(access):
     with psycopg.connect(d.admin) as c:
         c.execute('UPDATE users SET is_active=false')
     assert d.admit(ISSUER, 'owner', owner_mail) is None
+
+
+def test_registration_single_use_and_account_isolation(access):
+    d = access
+    role, password = 'signup_' + uuid4().hex, secrets.token_hex(24)
+    with psycopg.connect(d.admin) as c:
+        enable_data(c, d.oauth_role)
+        enable_social(c, password, role)
+        enable_social(c, password, role)
+    d.extra_roles.append(role)
+    login = make_conninfo(d.admin, user=role, password=password)
+
+    def issue(email=MAIL):
+        with psycopg.connect(d.admin) as c:
+            manage(c, 'invite', email, ISSUER)
+            code = c.execute('SELECT eda_issue_registration(%s,%s)', (email, ISSUER)).fetchone()[0]
+            return hashlib.sha256(code.encode()).digest()
+
+    def query(stmt, *args):
+        with psycopg.connect(login) as c:
+            return c.execute(stmt, args).fetchone()[0]
+
+    def register(proof, email=MAIL):
+        return query('SELECT eda_register(%s,%s,%s,%s,%s)', ISSUER, email, proof,
+                     secrets.token_urlsafe(32), secrets.token_hex(64))
+
+    for who in (d.login, login):
+        for table in ('eda_registration_links', 'eda_passwords'):
+            with psycopg.connect(who) as c, pytest.raises(psycopg.errors.InsufficientPrivilege):
+                c.execute(sql.SQL('SELECT * FROM {}').format(sql.Identifier(table)))
+        with psycopg.connect(who) as c, pytest.raises(psycopg.errors.InsufficientPrivilege):
+            c.execute('SELECT eda_issue_registration(%s,%s)', (MAIL, ISSUER))
+    with psycopg.connect(d.login) as c, pytest.raises(psycopg.errors.InsufficientPrivilege):
+        c.execute('SELECT eda_password_user(%s,%s)', (ISSUER, MAIL))
+    d.manage('invite-owner', 'owner@example.invalid')
+    with psycopg.connect(d.admin) as c, pytest.raises(psycopg.errors.NoDataFound):
+        c.execute('SELECT eda_issue_registration(%s,%s)', ('owner@example.invalid', ISSUER))
+    old, proof = issue(), issue()
+    assert register(old) is None
+    assert query('SELECT eda_registration_email(%s,%s)', ISSUER, proof) == MAIL
+    assert query('SELECT eda_registration_email(%s,%s)', ISSUER + 'other', proof) is None
+    assert register(proof, 'owner@example.invalid') is None
+    other = 'other@example.invalid'
+    other_proof = issue(other)
+    assert register(proof, other) is None
+    d.manage('revoke', other)
+    assert register(other_proof, other) is None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        winners = [v for v in pool.map(register, [proof, proof]) if v]
+    assert len(winners) == 1
+    subject, = winners
+    assert subject.startswith('password:') and d.manage('status') == 'accepted'
+    assert register(proof) is None
+    assert d.admit(ISSUER, 'social:other', MAIL) is None
+    assert query('SELECT eda_password_user(%s,%s)', ISSUER, MAIL)['id'] == subject
+    with psycopg.connect(d.login) as c:
+        guest = c.execute('SELECT eda_admit_data(%s,%s,%s)', (ISSUER, subject, MAIL)).fetchone()[0]
+        assert guest and guest != d.owner
+    with psycopg.connect(d.admin) as c:
+        c.execute('UPDATE users SET is_active=false WHERE id=%s', (guest,))
+    assert query('SELECT eda_password_user(%s,%s)', ISSUER, MAIL) is None
+    social = 'social@example.invalid'
+    unused = issue(social)
+    assert d.admit(ISSUER, 'social:first', social)
+    assert register(unused, social) is None
+    expired = 'expired@example.invalid'
+    stale = issue(expired)
+    with psycopg.connect(d.admin) as c:
+        c.execute("UPDATE eda_invitations SET expires_at=now()-interval '1 second' WHERE email=%s", (expired,))
+    assert register(stale, expired) is None
+
+
+def test_gmail_submission_is_single_and_private(monkeypatch, capsys):
+    import eda_mail
+    from unittest.mock import patch
+    monkeypatch.setenv('EDA_GMAIL_ADDRESS', 'sender@example.invalid')
+    monkeypatch.setenv('EDA_GMAIL_APP_PASSWORD', secrets.token_hex(8))
+    monkeypatch.delenv('EDA_REGISTRATION_ENABLED', raising=False)
+    assert not eda_mail.enabled()
+    monkeypatch.setenv('EDA_REGISTRATION_ENABLED', '1')
+    assert eda_mail.enabled()
+    code = secrets.token_hex(32)
+    origin = 'https://eda.example.invalid'
+    with patch('smtplib.SMTP_SSL') as connect:
+        smtp = connect.return_value.__enter__.return_value
+        smtp.send_message.return_value = {}
+        assert eda_mail.send_invitation(MAIL, origin, code)
+        assert connect.call_args.args == ('smtp.gmail.com', 465)
+        assert connect.call_args.kwargs['context'].check_hostname
+        assert smtp.send_message.call_args.kwargs['to_addrs'] == [MAIL]
+        message = smtp.send_message.call_args.args[0]
+        for part in message.iter_parts():
+            content = part.get_content()
+            assert origin + '/auth/register#' + code in content
+            assert '7 дней' in content and 'Яндекс ID' in content and origin + '/account' in content
+        smtp.send_message.side_effect = OSError(code)
+        assert not eda_mail.send_invitation(MAIL, origin, code)
+        assert not eda_mail.send_invitation(MAIL + '\r\nBcc: other@example.invalid', origin, code)
+        assert smtp.send_message.call_count == 2
+        out, err = capsys.readouterr()
+        assert not out and not err
 
 
 def test_consent_lifetime_and_isolation(access):
