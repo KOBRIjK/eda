@@ -247,3 +247,92 @@ def test_search_limit_with_and_without_incumbent(meal, monkeypatch, stop, expect
     else:
         assert result.response['issues'][0]['field'] == 'time_limit_ms'
         assert 'dish' not in result.response and result.objective is None
+
+
+@pytest.mark.parametrize('status', ['optimal', 'feasible'])
+@pytest.mark.parametrize('line,value,options,field,expected,actual', [
+    ('side', 61, {}, 'step', 'шаг 5 от 40', '61'),
+    ('side', 35, {}, 'quantity', 'от 40 до 80', '35'),
+    ('side', 85, {}, 'quantity', 'от 40 до 80', '85'),
+    ('protein', 1.5, {}, 'quantity', 'целое число', '1.5'),
+    ('fat', 9, {}, 'pinned', '10 g', '9'),
+    ('fat', 0, {}, 'pinned', '10 g', '0'),
+    ('side', 60, {'ratios': [Ratio('side', 'protein', '1', '1.1')]}, 'ratio', '55', '60'),
+    ('side', 60, {'scale_recipe': True}, 'scale_recipe', '60 × 50 / 55', '50'),
+    ('side', 70, {'bounds': {'calories_kcal': (None, '450')}}, 'calories_kcal', '400', '406.5'),
+    ('side', 60, {'bounds': {'protein_g': ('10.620001', None)}}, 'protein_g', '10.620001', '10.62'),
+    ('side', 60, {'bounds': {'carbs_g': (None, '47.449999')}}, 'carbs_g', '47.449999', '47.45'),
+])
+def test_bad_solver_candidate_is_never_returned(meal, monkeypatch, status, line, value, options,
+                                                field, expected, actual):
+    request, catalog = meal
+    amounts = dict(side=60, protein=1, fat=10)
+    amounts[line] = value
+    quantities = {k: int(v * cp_sat.SCALE) for k, v in amounts.items()}
+    monkeypatch.setattr(optimizer, 'solve_portion', lambda *args: cp_sat.Solution(status, quantities, (0, 0)))
+    if 'ratios' in options:
+        options = dict(options, ratios=iter(options['ratios']))
+    result = optimize_meal(request, catalog, tolerances={k: '999' for k in request['targets']}, **options)
+    assert result.search_status == 'rejected' and result.response['status'] == 'infeasible'
+    assert 'dish' not in result.response and result.objective is None and result.estimated is None
+    issue = next(i for i in result.response['issues'] if i['field'] == field)
+    assert expected in issue['message'] and actual in issue['message']
+    validate(result.response)
+
+
+def test_solver_cannot_truncate_mass_or_drop_an_optional_line(meal, monkeypatch):
+    request, catalog = meal
+    request['ingredients'][0].update(unit='ml', quantity='50', grams='16.66665', min='0', step='0.5')
+    catalog['options'][0].update(unit='ml', grams_per_unit='0.333333')
+    values = dict(side=50500000, protein=1000000, fat=10000000)
+    monkeypatch.setattr(optimizer, 'solve_portion', lambda *args: cp_sat.Solution('optimal', values, (0, 0)))
+    result = optimize_meal(request, catalog)
+    assert result.search_status == 'rejected'
+    assert '16.8333165' in result.response['issues'][0]['message']
+    del values['side']
+    result = optimize_meal(request, catalog)
+    assert result.search_status == 'missing_data' and 'dish' not in result.response
+
+
+def test_all_missing_conversion_and_label_data_before_search(meal, monkeypatch):
+    request, catalog = meal
+    monkeypatch.setattr(optimizer, 'solve_portion', lambda *args: pytest.fail('incomplete input'))
+    request['ingredients'][0].pop('unit')
+    catalog['options'][0].update(weighing_basis=None, grams_per_unit=None)
+    catalog['options'][0]['nutrition'].update(source=' ', protein_g=None, fat_g=None)
+    catalog['options'][2]['unit'] = 'unknown'
+    catalog['options'][-1]['nutrition']['unit'] = None
+    result = optimize_meal(request, catalog)
+    assert result.search_status == 'missing_data' and 'dish' not in result.response
+    assert {(i['line_id'], i['field']) for i in result.response['issues']} == {
+        ('side', 'unit'), ('side', 'option_id'), ('side', 'grams'), ('side', 'nutrition.source'),
+        ('side', 'nutrition.protein_g'), ('side', 'nutrition.fat_g'), ('protein', 'unit'), ('fat', 'nutrition')}
+    validate(result.response)
+
+
+@pytest.mark.parametrize('defect', ['id', 'removed', 'quantity', 'unpinned', 'zero'])
+def test_replacement_checks_original_pins_even_when_omitted_at_zero(data, monkeypatch, defect):
+    previous = data['cases']['select']['request']
+    request = data['cases']['replace']['request']
+    request['ingredients'].reverse()
+    oil = request['ingredients'][0]
+    if defect == 'zero':
+        for row in (previous['ingredients'][-1], oil):
+            row.update(quantity='0', grams='0')
+    before = deepcopy(previous)
+    result = optimize_meal(request, data['catalog'], previous_request=previous)
+    assert result.response['status'] == 'ok'
+    if defect == 'id':
+        request['previous_request_id'] = 'another'
+    elif defect == 'removed':
+        request['ingredients'].remove(oil)
+    elif defect == 'unpinned':
+        oil['pinned'] = False
+    else:
+        oil.update(quantity='9', grams='9')
+    monkeypatch.setattr(optimizer, 'solve_portion', lambda *args: pytest.fail('invalid replacement'))
+    result = optimize_meal(request, data['catalog'], previous_request=previous)
+    assert result.search_status == 'missing_data' and 'dish' not in result.response
+    assert result.response['issues'][0]['field'] == ('previous_request_id' if defect == 'id' else 'pinned')
+    assert before == previous
+    validate(result.response)
