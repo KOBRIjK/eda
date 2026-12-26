@@ -1,6 +1,7 @@
 """Only synthetic credentials, offline JWKS and disposable PostgreSQL schemas."""
 import asyncio
 import hashlib
+import json
 import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
