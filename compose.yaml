@@ -207,6 +207,13 @@ services:
     profiles: [oauth]
     command: [python, -m, eda_access]
     init: true
+    volumes:
+      - type: bind
+        source: ./contracts/menu/v1/examples.json
+        target: /contracts/menu/v1/examples.json
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       pantry:
         condition: service_healthy
