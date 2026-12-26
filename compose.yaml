@@ -176,6 +176,30 @@ services:
       EDA_OAUTH_ISSUER: ${EDA_OAUTH_ISSUER:-}
       EDA_IDENTITY_PASSWORD: ${EDA_IDENTITY_PASSWORD:-}
       EDA_ACCESS_PASSWORD: ${EDA_ACCESS_PASSWORD:-}
+      EDA_RECIPE_IMPORT_PASSWORD: ${EDA_RECIPE_IMPORT_PASSWORD:-}
+
+  import-unitools:
+    image: eda-mcp:local
+    profiles: [tools]
+    entrypoint: [python, -m, eda_unitools]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGDATABASE: eda
+      PGUSER: eda_recipe_import
+      PGPASSWORD: ${EDA_RECIPE_IMPORT_PASSWORD:-}
+    volumes:
+      - type: bind
+        source: ${EDA_UNITOOLS_FILE:-./data/unitools-recipes-v1.json}
+        target: /input/unitools-recipes-v1.json
+        read_only: true
+        bind:
+          create_host_path: false
 
   access:
     image: eda-mcp:local

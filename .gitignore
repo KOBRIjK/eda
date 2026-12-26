@@ -7,6 +7,7 @@ backups/
 **/.idea/
 **/work/
 **/data/
+unitools-recipes-v1.json
 **/.tokens.json
 **/config.json
 **/.env

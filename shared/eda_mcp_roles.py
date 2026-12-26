@@ -42,7 +42,8 @@ def check_login(c, service):
             raise PermissionError('Connector row security is required')
 
 
-def _login(c, schema, name, password):
+def ensure_login(c, schema, name, password):
+    """Provision a restricted service login without taking over pre-existing roles."""
     marker = f'eda-mcp:{c.info.dbname}:{schema}:{name}'
     existing = c.execute(f"""
         SELECT {SAFE_ROLE}, shobj_description(r.oid, 'pg_authid')
@@ -50,7 +51,7 @@ def _login(c, schema, name, password):
     """, (name,)).fetchone()
     if existing is not None:
         if existing != (True, marker):
-            raise RuntimeError('Unexpected or privileged MCP login')
+            raise RuntimeError('Unexpected or privileged service login')
         # An ordinary re-run must never silently change an existing password.
         return
     verifier = c.pgconn.encrypt_password(password.encode(), name.encode(), b'scram-sha-256').decode()
@@ -60,7 +61,7 @@ def _login(c, schema, name, password):
         COMMENT ON ROLE {role} IS {marker}
     """).format(role=sql.Identifier(name), verifier=sql.Literal(verifier), marker=sql.Literal(marker)))
     if not c.execute(f'SELECT {SAFE_ROLE} FROM pg_roles r WHERE rolname=%s', (name,)).fetchone()[0]:
-        raise RuntimeError('MCP login can create objects in the application schema')
+        raise RuntimeError('Service login can create objects in the application schema')
 
 
 def _identifiers(schema):
@@ -137,7 +138,7 @@ def setup(c, passwords):
         schema = c.execute('SELECT current_schema()').fetchone()[0]
         names = logins(schema)
         for service, name in names.items():
-            _login(c, schema, name, passwords[service])
+            ensure_login(c, schema, name, passwords[service])
         profiles = has_users(c)
         if profiles:
             local_owner(c, allow_invited=True)
