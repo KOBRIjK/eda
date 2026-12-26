@@ -19,6 +19,8 @@ from eda_state import fatsecret_profile, load_state, save_fatsecret_token, save_
 from eda_users import as_user
 from mcp_contract import assert_tools, text_result
 from test_access import CONFIG, MAIL, RESOURCE, access, database, offline_signer
+from test_menu_contract import menu_examples, menu_schema
+from test_menu_preferences import install_preview, preview
 
 ORIGIN = RESOURCE.removesuffix('/mcp')
 SCOPES = 'eda:access eda:data eda:fatsecret'
@@ -128,6 +130,106 @@ def test_catalog_choices_require_sharing_and_follow_current_names(personal):
         assert 'catalog' not in await call(client, d.friend, tool)
 
     exercise(d, check)
+
+
+def test_menu_reloads_current_profile_and_consent(personal, preview):
+    from psycopg import sql
+    from eda_menu_preferences import Goals
+    from eda_menu_profile import check_account_menu, check_mcp_menu, optimize_account_menu, optimize_mcp_menu
+    from eda_products import enable_products
+    from meals.optimizer import optimize_meal
+    from test_access import ISSUER
+
+    d = personal
+    catalog, cases, _, facts = preview
+    request = cases['select']['request']
+    replacement = cases['replace']['request']
+    with psycopg.connect(d.login) as c:
+        guest, = c.execute('SELECT eda_admit_data(%s,%s,%s)', (ISSUER, 'friend', MAIL)).fetchone()
+        assert c.execute('SELECT eda_admit_data(%s,%s,%s)', (ISSUER, 'owner', OWNER)).fetchone() == (d.owner,)
+    with as_user(guest, data_dsn=d.login):
+        private = check_mcp_menu(catalog, request, facts)
+        assert private['status'] == 'missing_data' and private['goals'] is None
+    with psycopg.connect(d.admin) as c:
+        c.execute(sql.SQL("""
+            CREATE TABLE eda_food_preferences(user_id uuid PRIMARY KEY, allergies text[], preferences text[],
+                unwanted text[], share_mcp boolean, fixture_kcal text);
+            ALTER TABLE eda_food_preferences ENABLE ROW LEVEL SECURITY;
+            CREATE POLICY own ON eda_food_preferences USING (user_id=current_setting('eda.user_id')::uuid);
+            GRANT SELECT ON eda_food_preferences TO {};
+            INSERT INTO eda_food_preferences SELECT id, ARRAY['Золотое зерно', 'Яйца'], ARRAY['Рис сухой'],
+                ARRAY[]::text[], true, CASE WHEN local_owner THEN '370' ELSE '330' END FROM users
+        """).format(sql.Identifier(d.oauth_role)))
+        enable_products(c, d.oauth_role)
+        root, child, other = install_preview(c, catalog)
+        c.execute("""INSERT INTO products(user_id, name, alias_of) VALUES (%s, 'Золотое зерно', 'my-rice')""",
+                  (d.owner,))
+        c.execute("""INSERT INTO eda_food_choices(user_id, list_name, category_id)
+                     VALUES (%s, 'unwanted', %s)""", (guest, root))
+
+    def saved_goals(c):
+        row = c.execute('SELECT fixture_kcal FROM eda_food_preferences').fetchone()
+        return Goals(targets={'calories_kcal': row['fixture_kcal']})
+
+    inherited = request.copy()
+    del inherited['targets']
+    with as_user(d.owner, data_dsn=d.login):
+        result = check_mcp_menu(catalog, inherited, facts, read_goals=saved_goals)
+        assert result['status'] == 'infeasible' and 'Золотое зерно' in result['reason']
+        assert not result['favorites'] and result['goals']['targets']['calories_kcal'] == '370'
+        assert check_mcp_menu(catalog, replacement, facts)['status'] == 'ok'
+    with as_user(guest, data_dsn=d.login):
+        result = check_mcp_menu(catalog, request, facts, read_goals=saved_goals)
+        assert result['status'] == 'ok' and result['favorites'] == ['Рис сухой']
+        assert result['goals']['targets']['calories_kcal'] == '375'
+        egg = catalog['options'][2]
+        for revision, decision in enumerate(('confirmed', 'rejected'), start=1):
+            with psycopg.connect(d.admin) as c:
+                c.execute("""INSERT INTO culinary_decisions(user_id, food_id, food_revision, form_id,
+                             decision, revision) VALUES (%s, %s, %s, 'fdc-171287', %s, %s)""",
+                          (guest, egg['food_id'], egg['food_revision'], decision, revision))
+            fresh = check_mcp_menu(catalog, request, facts)
+            if decision == 'confirmed':
+                assert fresh['status'] == 'infeasible' and 'Яйца' in fresh['reason']
+                assert fresh['issues'][0]['line_id'] == 'protein'
+                with as_user(d.owner, data_dsn=d.login):
+                    assert check_account_menu(catalog, replacement, facts)['status'] == 'ok'
+            else:
+                assert fresh['status'] == 'ok'
+        saved = check_mcp_menu(catalog, inherited, facts, read_goals=saved_goals)
+        assert saved['goals']['targets'] == {'calories_kcal': '330'}
+        result = check_mcp_menu(catalog, replacement, facts, dish=cases['replace']['response']['dish'])
+        assert result['status'] == 'infeasible' and 'Тест замены' in result['reason']
+        with patch('meals.optimizer.optimize_meal', side_effect=AssertionError('excluded option')):
+            denied = optimize_mcp_menu(catalog, replacement, facts)
+        assert denied.search_status == 'infeasible' and 'dish' not in denied.response
+        # A profile cap must reach the solver, not just reject its unconstrained optimum.
+        bounded = optimize_account_menu(catalog, request, facts,
+                                        read_goals=lambda c: Goals(maximum={'calories_kcal': '360'}))
+        assert bounded.response['dish']['nutrition']['calories_kcal'] == '354.0'
+        assert optimize_mcp_menu(catalog, inherited, facts, read_goals=saved_goals).search_status == 'missing_data'
+        with psycopg.connect(d.admin) as c:
+            c.execute('UPDATE food_categories SET parent_id=%s WHERE category_id=%s', (other, child))
+        assert check_mcp_menu(catalog, replacement, facts)['status'] == 'ok'
+        allowed = optimize_mcp_menu(catalog, replacement, facts, name=cases['replace']['response']['dish']['name'])
+        assert allowed.response == cases['replace']['response']
+
+        def revoke_during_solve(*args, **kwargs):
+            solved = optimize_meal(*args, **kwargs)
+            assert solved.response['status'] == 'ok'
+            with psycopg.connect(d.admin) as c:
+                c.execute('UPDATE eda_food_preferences SET share_mcp=false WHERE user_id=%s', (guest,))
+            return solved
+
+        with patch('meals.optimizer.optimize_meal', side_effect=revoke_during_solve):
+            revoked = optimize_mcp_menu(catalog, request, facts)
+        assert revoked.search_status == 'missing_data' and 'dish' not in revoked.response
+        assert revoked.response['issues'] == private['issues'] and revoked.objective is None
+        assert check_mcp_menu(catalog, request, facts, read_goals=lambda c: pytest.fail('private')) == private
+        assert check_account_menu(catalog, request, facts)['status'] == 'ok'
+        with psycopg.connect(d.admin) as c:
+            c.execute('ALTER TABLE eda_food_choices DISABLE ROW LEVEL SECURITY')
+        assert check_account_menu(catalog, request, facts) == private
 
 
 def test_personal_tool_contract_excludes_lavka(personal):

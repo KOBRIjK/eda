@@ -17,6 +17,7 @@ COPY shared/foods.csv /app/
 COPY shared/eda_culinary.py /app/
 COPY shared/culinary/forms.csv shared/culinary/groups.csv shared/culinary/ingredients.csv /app/culinary/
 COPY shared/eda_mail.py shared/eda_registration.py /app/
+COPY shared/eda_menu_preferences.py shared/eda_menu_profile.py /app/
 COPY shared/eda_recipe_lines.py /app/
 COPY shared/eda_recipes.py shared/eda_unitools.py /app/
 COPY shared/eda_shopping.py /app/
@@ -42,7 +43,8 @@ COPY tests/test_recipe_lines.py /tests/
 COPY tests/test_mcp_roles.py tests/test_local_mcp.py tests/test_unitools.py /tests/
 COPY tests/mcp_contract.py tests/mcp_inputs.json /tests/
 COPY contracts/menu/v1/schema.json contracts/menu/v1/examples.json contracts/menu/v1/recipes.json /contracts/menu/v1/
-COPY tests/test_menu_contract.py tests/test_recipes.py /tests/
+COPY tests/test_menu_contract.py tests/test_menu_preferences.py /tests/
+COPY tests/test_recipes.py /tests/
 COPY tests/test_shopping.py /tests/
 COPY meals-mcp/test_server.py /tests/meals/test_server.py
 COPY meals-mcp/test_optimizer.py /tests/meals/test_optimizer.py
