@@ -12,8 +12,9 @@ from eda_culinary import MissingFactor, recipe_cards, recipe_option
 from eda_menu_preferences import Composition, check_menu
 from eda_menu_profile import current_profile
 from eda_users import bind_user, storage_connection
-from meals.nutrition import portion
+from meals.nutrition import describe_portion, portion_totals
 from meals.recipes import Option, Recipe, Role, Selection
+from meals.verification import PortionCheck
 
 RULES = json.loads(Path(__file__).with_name('variant_rules.json').read_text(encoding='utf-8'))
 Template = Literal['oatmeal', 'omelet', 'poultry']
@@ -138,7 +139,7 @@ def preview(c, template_id, *, for_mcp, product_id=None, items=None, input_versi
         unresolved = any(i['line_id'] in missing and i['field'] not in ('allergies', 'unwanted') for i in issues)
         return dict(status='missing_data' if unresolved else 'infeasible', unfilled_roles=missing,
                     template_id=template_id, issues=issues, variants=[])
-    snapshot = json.dumps([rules, options], ensure_ascii=False, separators=(',', ':'))
+    snapshot = json.dumps([rules, options, profile.goals.revision], ensure_ascii=False, separators=(',', ':'))
     version = sha256(snapshot.encode()).hexdigest()
     if (items is not None or replacement is not None or input_version is not None) and input_version != version:
         return _failure('missing_data', _issue('input_version', 'Нужна актуальная версия состава.',
@@ -155,13 +156,21 @@ def preview(c, template_id, *, for_mcp, product_id=None, items=None, input_versi
         lines = template.compose(selection)
         for line in lines:
             line['option'] = deepcopy(options[line['option']['option_id']])
-        total = portion([dict(grams=line['grams'], nutrition=line['option']['nutrition']) for line in lines])
-        dish = dict(name=template.name, ingredients=lines, nutrition=total)
         decision = _check(profile, lines, version, roles)
         if decision['status'] != 'ok':
             issues.extend(decision['issues'])
             continue
-        variants.append(dish)
+        # T2 has no target deviations. Apply the same exact limits as O2 to the full portion.
+        result = portion_totals([dict(grams=line['grams'], nutrition=line['option']['nutrition']) for line in lines])
+        if result is None:
+            return _failure('missing_data', _issue('nutrition', 'Неизвестны КБЖУ порции.', 'Проверьте состав.'))
+        totals, estimated = result
+        check = PortionCheck()
+        check.check_bounds(totals, profile.goals.bounds())
+        if check.violations:
+            issues.extend(check.violations)
+            continue
+        variants.append(dict(name=template.name, ingredients=lines, nutrition=describe_portion(totals, estimated)))
     return dict(schema_version=1, input_version=version, template_id=template_id, rules=rules,
                 status='ok' if variants else 'infeasible', variants=variants, issues=issues, unfilled_roles=[])
 

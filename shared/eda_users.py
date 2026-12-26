@@ -10,7 +10,7 @@ from psycopg.rows import dict_row, tuple_row
 
 CORE_TABLES = ('stock', 'operations', 'events', 'meals', 'meal_ingredients',
                'meal_operations', 'connector_state')
-DATA_TABLES = (*CORE_TABLES, 'recipe_templates')
+DATA_TABLES = (*CORE_TABLES, 'recipe_templates', 'nutrition_goals')
 _user = ContextVar[UUID | None]('eda_user', default=None)
 _request_db = ContextVar[str | None]('eda_request_db', default=None)
 
@@ -180,7 +180,7 @@ def isolate_table(cur, name, key):
 def install_user_schema(cur, runtime_role: str, *, owner: UUID | None = None):
     """Caller holds the exclusive locks and transaction. Only migration supplies an owner."""
     role = sql.Identifier(runtime_role)
-    tables = sql.SQL(', ').join(map(sql.Identifier, DATA_TABLES))
+    tables = sql.SQL(', ').join(sql.Identifier(name) for name in DATA_TABLES if name != 'nutrition_goals')
     if not cur.execute("""
         SELECT 1 FROM pg_roles WHERE rolname=%s AND NOT rolsuper AND NOT rolbypassrls
             AND NOT rolcreaterole AND rolname <> current_user
@@ -216,6 +216,7 @@ def install_user_schema(cur, runtime_role: str, *, owner: UUID | None = None):
         'stock': 'id', 'operations': 'key', 'events': 'id',
         'meals': 'id', 'meal_ingredients': 'meal_id, position',
         'meal_operations': 'key', 'connector_state': 'key', 'recipe_templates': 'id',
+        'nutrition_goals': 'singleton',
     }
     for name, key in keys.items():
         isolate_table(cur, name, key)
@@ -231,6 +232,7 @@ def install_user_schema(cur, runtime_role: str, *, owner: UUID | None = None):
         GRANT USAGE ON SCHEMA {} TO {role};
         GRANT SELECT (id, is_active) ON users TO {role};
         GRANT SELECT, INSERT, UPDATE ON {tables} TO {role};
+        GRANT SELECT, INSERT (settings), UPDATE (settings, revision, updated_at) ON nutrition_goals TO {role};
         GRANT DELETE ON meal_ingredients TO {role}
     """).format(schema, role=role, tables=tables))
     # Replace the pre-profile state policy atomically with the owner restriction.

@@ -74,8 +74,12 @@ def test_logins_are_restricted_before_application_code(database):
             if service != 'meals':
                 denied(c, 'SELECT * FROM meals')
                 denied(c, 'SELECT * FROM recipe_templates')
+                denied(c, 'SELECT * FROM nutrition_goals')
             else:
                 denied(c, 'DELETE FROM recipe_templates')
+                denied(c, 'DELETE FROM nutrition_goals')
+                denied(c, 'UPDATE nutrition_goals SET singleton=false')
+                denied(c, "INSERT INTO nutrition_goals(settings,revision) VALUES ('{}',7)")
             if service in ('pantry', 'meals'):
                 denied(c, 'SELECT * FROM connector_state')
             else:
