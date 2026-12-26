@@ -11,7 +11,7 @@ import unittest
 from uuid import uuid4
 from pathlib import Path
 
-import server as s
+from pantry import server as s
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
@@ -239,6 +239,7 @@ class PantryTests(unittest.TestCase):
                     error = await client.call_tool('change_stock', {'changes': [{'stock_id': 'missing', 'action': 'consume', 'quantity': '1'}], 'operation_key': 'invalid', 'reason': 'еда'})
                     self.assertTrue(error.isError)
             # A fresh process, just like a different chat, reads the same database.
+            params = StdioServerParameters(command=sys.executable, args=['-m', 'pantry.server'], env=env)
             async with stdio_client(params) as (r, w):
                 async with ClientSession(r, w) as client:
                     await client.initialize()

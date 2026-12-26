@@ -1,4 +1,9 @@
 """Persistent meal cards, independent of chat context."""
+# Both file and -m entry points must use the package's single tool registry.
+if __name__ == '__main__':
+    from meals.server import main
+    raise SystemExit(main())
+
 import hashlib
 import json
 import os
@@ -378,7 +383,7 @@ def _save_items(c, payload):
     return {'items': items}
 
 
-if __name__ == '__main__':
+def main():
     initialize()
     if os.environ.get('MCP_TRANSPORT') == 'stdio':
         mcp.run(transport='stdio')
