@@ -126,6 +126,40 @@ def test_isolated_stock_history_and_snapshot(db):
         assert p.list_stock()['items'] == [a]
 
 
+def test_identical_retries_are_private_and_eaten_meals_do_not_move_stock(db):
+    p, m = db.p, db.m
+    inputs = [p.StockInput(name='Рис', unit='g', quantity='200')]
+    meals = [m.Meal(name='Каша', status='eaten', ingredients=[dict(name='Рис', grams='30')],
+                    nutrition=dict(calories_kcal='120', protein_g='4', fat_g='4', carbs_g='17'))]
+    receipts, saved = {}, {}
+    for uid in (db.a, db.b):
+        with as_user(uid):
+            receipts[uid] = p.receive_stock(inputs, 'same', 'test')
+            saved[uid] = m.save_meals(meals, 'same')
+            assert receipts[uid]['already_applied'] is False
+            assert saved[uid]['already_applied'] is False
+            assert saved[uid]['items'][0]['status'] == 'eaten'
+    assert receipts[db.a]['items'][0]['id'] != receipts[db.b]['items'][0]['id']
+    assert saved[db.a]['items'][0]['id'] != saved[db.b]['items'][0]['id']
+
+    for uid in (db.b, db.a):
+        with as_user(uid):
+            assert p.receive_stock(inputs, 'same', 'test') == dict(receipts[uid], already_applied=True)
+            assert m.save_meals(meals, 'same') == dict(saved[uid], already_applied=True)
+            assert p.list_stock() == {'count': 1, 'items': receipts[uid]['items']}
+            assert m.list_meals() == {'total': 1, 'items': saved[uid]['items']}
+            # No application filters. Each journal must expose just this profile's original result.
+            with psycopg.connect(db.runtime) as c:
+                bind_user(c)
+                assert c.execute('SELECT user_id,key,result::jsonb FROM operations').fetchall() == [
+                    (uid, 'same', receipts[uid])]
+                assert c.execute('SELECT user_id,key,result FROM meal_operations').fetchall() == [
+                    (uid, 'same', saved[uid])]
+                assert c.execute("""SELECT user_id,operation_key,stock_id,action,before_quantity,after_quantity
+                                    FROM events""").fetchall() == [
+                    (uid, 'same', receipts[uid]['items'][0]['id'], 'receive', None, '200')]
+
+
 def test_ingredient_labels_respect_profile_and_ambiguous_lots(db):
     m, p = db.m, db.p
     label = dict(basis_quantity='100', source='label', calories_kcal='150',
