@@ -94,7 +94,8 @@ def test_migration():
 if __name__ == '__main__':
     os.environ['PYTHONPATH'] = '/app:/app/pantry'
     run('/tests/pantry/test_server.py')
-    run('-m', 'pytest', '-q', '/tests/meals/test_server.py', '-p', 'no:cacheprovider')
+    run('-m', 'pytest', '-q', '/tests/meals/test_server.py', '/tests/meals/test_optimizer.py',
+        '-p', 'no:cacheprovider')
     run('-m', 'pytest', '-q', '/tests/test_users.py', '/tests/test_access.py',
         '/tests/test_personal.py', '/tests/test_lavka_owner.py', '/tests/test_mcp_roles.py',
         '/tests/test_recipe_lines.py',

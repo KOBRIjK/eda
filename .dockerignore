@@ -34,8 +34,11 @@
 !identity/social.py
 !identity/test_identity.py
 !meals-mcp/backfill.py
+!meals-mcp/cp_sat.py
 !meals-mcp/nutrition.py
+!meals-mcp/optimizer.py
 !meals-mcp/server.py
+!meals-mcp/test_optimizer.py
 !meals-mcp/test_server.py
 !pantry-mcp/migrate.py
 !pantry-mcp/migrate_owner.py
