@@ -17,6 +17,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check package inputs and transitional imports before Docker filtering
+        run: python3 tests/check_packages.py
+
       # The real templates are tested in the private eda-web workflow.
       - name: Prepare identity test fixtures
         run: |
@@ -41,8 +44,11 @@ jobs:
 
       - name: Plant harmless build-context markers
         run: |
-          mkdir -p yandex-lavka-mcp/captures data
+          mkdir -p yandex-lavka-mcp/captures data shared/eda_exclude_probe
           touch data/eda_exclude_probe.json \
+                shared/eda_exclude_probe/eda_exclude_probe.py \
+                pantry-mcp/eda_exclude_probe.py \
+                tests/eda_exclude_probe.py \
                 yandex-lavka-mcp/captures/eda_exclude_probe.har \
                 yandex-lavka-mcp/src/yandex_lavka_mcp/eda_exclude_probe.py \
                 fatsecret-connector/src/fatsecret_connector/eda_exclude_probe.log \

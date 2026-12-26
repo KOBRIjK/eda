@@ -3,7 +3,6 @@ import hashlib
 import json
 import os
 import sqlite3
-import sys
 from contextlib import closing
 from pathlib import Path
 
@@ -11,9 +10,8 @@ from dotenv import dotenv_values
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-sys.path.insert(0, '/app/pantry')
-import server
 from eda_state import initialize_state
+from pantry import server
 
 
 def migrate():
