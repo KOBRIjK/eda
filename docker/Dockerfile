@@ -18,6 +18,7 @@ COPY shared/eda_mail.py shared/eda_registration.py /app/
 COPY shared/eda_recipes.py shared/eda_unitools.py /app/
 COPY yandex-lavka-mcp/scripts/import_cookies.py /sources/lavka/scripts/
 COPY meals-mcp/server.py meals-mcp/nutrition.py meals-mcp/backfill.py /app/meals/
+COPY meals-mcp/cp_sat.py meals-mcp/optimizer.py /app/meals/
 USER app
 CMD ["python", "/app/pantry/server.py"]
 
@@ -35,6 +36,6 @@ COPY tests/test_stack.py tests/test_users.py tests/test_access.py tests/test_per
 COPY tests/test_mcp_roles.py tests/test_local_mcp.py tests/test_unitools.py /tests/
 COPY contracts/menu/v1/schema.json contracts/menu/v1/examples.json /contracts/menu/v1/
 COPY tests/test_menu_contract.py /tests/
-COPY meals-mcp/test_server.py /tests/meals/test_server.py
+COPY meals-mcp/test_server.py meals-mcp/test_optimizer.py /tests/meals/
 USER app
 CMD ["python", "/tests/test_stack.py"]
