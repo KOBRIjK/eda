@@ -24,7 +24,7 @@ COPY shared/eda_shopping.py /app/
 COPY yandex-lavka-mcp/scripts/import_cookies.py /sources/lavka/scripts/
 COPY meals-mcp/__init__.py meals-mcp/server.py meals-mcp/nutrition.py meals-mcp/backfill.py meals-mcp/recipes.py /app/meals/
 COPY meals-mcp/variants.py meals-mcp/variant_rules.json /app/meals/
-COPY meals-mcp/cp_sat.py meals-mcp/optimizer.py /app/meals/
+COPY meals-mcp/cp_sat.py meals-mcp/optimizer.py meals-mcp/verification.py /app/meals/
 USER app
 RUN --mount=type=bind,target=/context,readonly \
     python -P /context/tests/check_packages.py runtime

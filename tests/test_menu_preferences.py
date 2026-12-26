@@ -211,3 +211,118 @@ def test_alias_matches_full_words_only(preview):
     assert check_menu(profile, catalog, cases['select']['request'], facts)['status'] == 'ok'
     profile.foods[key] = replace(profile.foods[key], aliases=('Красный ЛУК',))
     assert check_menu(profile, catalog, cases['select']['request'], facts)['status'] == 'infeasible'
+
+
+def test_exact_limits_and_standard_nutrition_for_fractional_portion(preview):
+    from meals import nutrition
+    from meals.optimizer import optimize_meal
+
+    catalog, cases, profile, facts = preview
+    request = cases['select']['request']
+    row = request['ingredients'][0]
+    row.update(unit='ml', quantity='1.375', grams='1.1', min='1.375', max='1.375', step='0.125', pinned=True)
+    request.update(ingredients=[row], max_calories_kcal='0.56')
+    option = catalog['options'][0]
+    option.update(unit='ml', grams_per_unit='0.8')
+    option['nutrition'].update(calories_kcal='50.000001', protein_g='4.545454', estimated=True)
+    standard = nutrition.portion([dict(grams='1.1', nutrition=option['nutrition'])])
+    result = optimize_meal(request, catalog)
+    dish = result.response['dish']
+    assert dish['nutrition'] == {key: standard[key] for key in nutrition.NUTRIENTS}
+    assert result.estimated == standard['estimated'] is True
+    assert dish['nutrition']['calories_kcal'] == '0.6' and dish['nutrition']['protein_g'] == '0.0'
+    allowed = replace(profile, goals=Goals(minimum={'protein_g': '0.049999'}))
+    assert check_menu(allowed, catalog, request, facts, dish=dish)['status'] == 'ok'
+    strict = replace(profile, goals=Goals(minimum={'calories_kcal': '0.550001'}, maximum={'protein_g': '0.049999'}))
+    blocked = check_menu(strict, catalog, request, facts, dish=dish)
+    assert blocked['status'] == 'infeasible'
+    assert [i['field'] for i in blocked['issues']] == ['calories_kcal', 'protein_g']
+    assert '0.550000011' in blocked['reason'] and '0.550001' in blocked['reason']
+    assert '0.049999994' in blocked['issues'][1]['message']
+
+
+@pytest.mark.parametrize('defect,field', [
+    ('grams', 'grams'), ('pinned', 'pinned'), ('unit', 'unit'), ('quantity', 'step'),
+    ('state', 'option_id'), ('source', 'option_id'), ('label', 'option_id'),
+    ('total', 'nutrition.fat_g'), ('deviation', 'deviation.protein_g'),
+])
+def test_recheck_rejects_tampered_replacement(preview, defect, field):
+    catalog, cases, profile, facts = preview
+    pair = cases['replace']
+    dish = deepcopy(pair['response']['dish'])
+    side, _, oil = dish['ingredients']
+    if defect == 'state':
+        side['option']['state'] = 'dry'
+    elif defect == 'source':
+        side['option']['nutrition']['source'] = 'Другая этикетка'
+    elif defect == 'label':
+        side['option']['nutrition']['protein_g'] = '50'
+    elif defect == 'total':
+        dish['nutrition']['fat_g'] = '0.0'
+    elif defect == 'deviation':
+        dish['deviation']['protein_g'] = '0'
+    elif defect == 'quantity':
+        side.update(quantity='164', grams='164')
+    else:
+        oil[defect] = {'grams': '9', 'pinned': False, 'unit': 'ml'}[defect]
+    result = check_menu(profile, catalog, pair['request'], facts, dish=dish)
+    assert result['status'] != 'ok' and result['issues'][0]['field'] == field
+    assert not result['favorites']
+
+
+@pytest.mark.parametrize('adapter', ['mcp', 'account'])
+def test_replacement_checked_again_after_new_exclusion(preview, monkeypatch, adapter):
+    import eda_menu_profile
+
+    catalog, cases, profile, facts = preview
+    request = cases['replace']['request']
+    before = deepcopy(cases)
+    checks = []
+
+    def current(snapshot, incoming, compositions, *, read_goals, **options):
+        dish = options.get('dish')
+        if dish is not None:
+            profile.lists['allergies'].append('рис отварной')
+        checks.append(dish)
+        return check_menu(profile, snapshot, incoming, compositions, **options)
+
+    monkeypatch.setattr(eda_menu_profile, f'check_{adapter}_menu', current)
+    optimize = getattr(eda_menu_profile, f'optimize_{adapter}_menu')
+    result = optimize(catalog, request, facts, previous_request=cases['select']['request'])
+    assert result.search_status == 'infeasible' and 'dish' not in result.response
+    assert result.response['issues'][0]['field'] == 'allergies'
+    assert result.response['issues'][0]['line_id'] == 'side'
+    assert len(checks) == 2 and checks[0] is None
+    original = cases['select']['response']['dish']['ingredients']
+    assert [i for i in checks[1]['ingredients'] if i['pinned']] == [i for i in original if i['pinned']]
+    checks.clear()
+    assert optimize(catalog, request, facts).search_status == 'infeasible'
+    assert checks == [None] and cases == before
+
+
+def test_reported_numbers_compare_by_value_and_require_all_fields(preview):
+    catalog, cases, profile, facts = preview
+    request = cases['select']['request']
+    dish = cases['select']['response']['dish']
+    dish['nutrition']['calories_kcal'] = '371.500000'
+    dish['deviation']['protein_g'] = '-0.40'
+    request['max_calories_kcal'] = '371.5'
+    assert check_menu(profile, catalog, request, facts, dish=dish)['status'] == 'ok'
+    del dish['nutrition']['calories_kcal']
+    del dish['deviation']['protein_g']
+    del request['targets']['fat_g']
+    result = check_menu(profile, catalog, request, facts, dish=dish)
+    assert result['status'] == 'missing_data'
+    assert {i['field'] for i in result['issues']} == {'calories_kcal', 'deviation.protein_g', 'targets.fat_g'}
+
+
+def test_final_profile_check_repeats_template_constraints(preview):
+    from meals.optimizer import Ratio
+
+    catalog, cases, profile, facts = preview
+    request = cases['select']['request']
+    dish = cases['select']['response']['dish']
+    result = check_menu(profile, catalog, request, facts, dish=dish,
+                        ratios=[Ratio('side', 'protein', '1', '1.1')], scale_recipe=True)
+    assert result['status'] == 'infeasible'
+    assert {i['field'] for i in result['issues']} == {'ratio', 'scale_recipe'}

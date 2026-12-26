@@ -4,10 +4,11 @@ import unicodedata
 from dataclasses import asdict, dataclass, field
 from decimal import Decimal
 
-NUTRIENTS = ('calories_kcal', 'protein_g', 'fat_g', 'carbs_g')
+from meals.nutrition import NUTRIENTS
+from meals.verification import AMOUNT, ingredient_issues, issue as _issue, verify_portion
+
 GROUPS = ('allergies', 'unwanted', 'preferences')
 FoodKey = tuple[str, int]  # food_id, food_revision
-AMOUNT = re.compile(r'(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,6})?')
 
 
 def _amount(value):
@@ -57,6 +58,9 @@ class Goals:
             maximum['calories_kcal'] = min(limit, maximum.get('calories_kcal', limit), key=_amount)
         return Goals(targets, self.minimum.copy(), maximum, self.tolerances.copy(), self.revision)
 
+    def bounds(self):
+        return {key: (self.minimum.get(key), self.maximum.get(key)) for key in NUTRIENTS}
+
 
 @dataclass(frozen=True)
 class Profile:
@@ -85,13 +89,6 @@ def _matches(profile, food_id, food, names):
                 yield group, item['name']
         for value in mentions(profile.lists[group], names):
             yield group, value
-
-
-def _issue(field, message, suggestion, line_id=None):
-    item = dict(field=field, message=message, suggestion=suggestion)
-    if line_id is not None:
-        item['line_id'] = line_id
-    return item
 
 
 def _check_food(profile, option, compositions, line, blocked, missing, favorites):
@@ -140,36 +137,13 @@ def _check_food(profile, option, compositions, line, blocked, missing, favorites
     visit(root, option['name'])
 
 
-def _check_limits(goals, dish, blocked, missing):
-    for key in NUTRIENTS:
-        lower, upper = goals.minimum.get(key), goals.maximum.get(key)
-        if lower is not None and upper is not None and Decimal(lower) > Decimal(upper):
-            blocked.append(_issue(key, f'Минимум {lower} выше максимума {upper}.',
-                                  'Согласуйте обязательные границы КБЖУ.'))
-        if dish is None or (lower is None and upper is None):
-            continue
-        value = dish.get('nutrition', {}).get(key)
-        if value is None:
-            missing.append(_issue(key, 'Нет значения для проверки границы КБЖУ.',
-                                  'Уточните пищевую ценность порции.'))
-            continue
-        if lower is not None and _amount(value) < Decimal(lower):
-            bound = f'не менее {lower}'
-        elif upper is not None and _amount(value) > Decimal(upper):
-            bound = f'не более {upper}'
-        else:
-            continue
-        blocked.append(_issue(key, f'Для {key} требуется {bound}, получено {value}.',
-                              'Измените порцию в допустимых пределах.'))
-
-
 def _absent(line):
-    return (line['quantity'] is not None and Decimal(line['quantity']) == 0
-            and (line['pinned'] or Decimal(line['max']) == 0))
+    return (line.get('quantity') is not None and Decimal(line['quantity']) == 0
+            and (line['pinned'] or line.get('max') is not None and Decimal(line['max']) == 0))
 
 
 def check_menu(profile: Profile | None, catalog, request, compositions: dict[FoodKey, Composition],
-               *, dish=None, tags=()):
+               *, dish=None, tags=(), ratios=(), scale_recipe=False):
     """Check a validated A1 request or the actual final dish. No result authorizes a later replacement."""
     lines = request['ingredients'] if dish is None else dish['ingredients']
     blocked, missing, favorites = [], [], set()
@@ -200,16 +174,27 @@ def check_menu(profile: Profile | None, catalog, request, compositions: dict[Foo
             continue
         expected = requested.get(key)
         option = options.get(expected['option_id']) if expected else None
-        if not option or (dish is not None and line['option'] != option):
+        if not option or (dish is not None and line.get('option') != option):
             missing.append(_issue('option_id', 'Не подтверждён вариант ингредиента.',
                                   'Сверьте состав с актуальным справочником.', key))
             continue
         _check_food(profile, option, compositions, key, blocked, missing, favorites)
-        if line['grams'] is None:
+        unknown = ingredient_issues(expected, option) if dish is None else []
+        missing.extend(unknown)
+        if line.get('grams') is None and not any(i['field'] == 'grams' for i in unknown):
             missing.append(_issue('grams', 'Неизвестна масса ингредиента.',
                                   'Укажите массу или подтверждённый коэффициент пересчёта.', key))
     favorites.update(mentions(profile.lists['preferences'], tags))
-    _check_limits(goals, dish, blocked, missing)
+    bounds = goals.bounds()
+    for key, (lower, upper) in bounds.items():
+        if lower is not None and upper is not None and Decimal(lower) > Decimal(upper):
+            blocked.append(_issue(key, f'Минимум {lower} выше максимума {upper}.',
+                                  'Согласуйте обязательные границы КБЖУ.'))
+    if dish is not None and not missing:
+        checked = verify_portion(dict(request, targets=goals.targets), catalog, lines, bounds=bounds,
+                                 ratios=ratios, scale_recipe=scale_recipe, reported=dish)
+        blocked.extend(checked.violations)
+        missing.extend(checked.missing)
     return _decision(blocked, missing, favorites, goals)
 
 

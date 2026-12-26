@@ -73,8 +73,8 @@ class Unmeasured(BaseModel):
                                 description='Явное исключение добавки без веса, например специи по вкусу')
 
 
-def portion(ingredients):
-    """Never turn an incomplete sum into nutrition for the entire meal."""
+def portion_totals(ingredients):
+    """Unrounded Decimal values and estimate flag, or None for an incomplete sum."""
     totals = dict.fromkeys(NUTRIENTS, Decimal(0))
     estimated = False
     counted = False
@@ -98,9 +98,26 @@ def portion(ingredients):
                 totals[key] += Decimal(label[key]) * Decimal(quantity) / Decimal(label['basis_quantity'])
         if not counted:
             return None
-        values = {k: format(v.quantize(Decimal('0.1'), rounding=ROUND_HALF_UP), 'f')
-                  for k, v in totals.items()}
-    return dict(values, method='ingredients', estimated=estimated, source='По ингредиентам')
+    return totals, estimated
+
+
+def rounded(totals):
+    with localcontext() as ctx:
+        ctx.prec = 48
+        return {k: format(v.quantize(Decimal('0.1'), rounding=ROUND_HALF_UP), 'f')
+                for k, v in totals.items()}
+
+
+def portion(ingredients):
+    """Never turn an incomplete sum into nutrition for the entire meal."""
+    result = portion_totals(ingredients)
+    if result is None:
+        return None
+    return describe_portion(*result)
+
+
+def describe_portion(totals, estimated):
+    return dict(rounded(totals), method='ingredients', estimated=estimated, source='По ингредиентам')
 
 
 def _single(labels):

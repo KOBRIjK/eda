@@ -7,8 +7,9 @@ from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from eda_menu_preferences import AMOUNT, Goals
+from eda_menu_preferences import Goals
 from eda_users import has_users, isolate_table, local_owner, local_role
+from meals.verification import AMOUNT
 
 Amount = Annotated[str, Field(pattern=f'^{AMOUNT.pattern}$')]
 Rubles = Annotated[str, Field(pattern=r'^(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,2})?$')]
