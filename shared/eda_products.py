@@ -129,6 +129,17 @@ def enable_diet_catalog(c, role):
     """).format(s=schema, login=sql.Identifier(role)))
 
 
+def diet_lists(c, *, for_mcp):
+    """Read only the active profile. A missing row and withheld consent look identical."""
+    if not c.execute("""SELECT row_security_active(to_regclass(
+            format('%I.eda_food_preferences', current_schema()))) AS ready""").fetchone()['ready']:
+        return None
+    return c.execute("""
+        SELECT allergies, preferences, unwanted FROM eda_food_preferences
+        WHERE (NOT %s OR share_mcp) AND user_id = current_setting('eda.user_id')::uuid
+    """, (for_mcp,)).fetchone()
+
+
 def diet_catalog_available(c):
     return c.execute("""SELECT row_security_active(to_regclass(
         format('%I.eda_food_choices', current_schema()))) AS ready""").fetchone()['ready']

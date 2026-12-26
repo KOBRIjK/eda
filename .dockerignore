@@ -51,6 +51,8 @@
 !shared/eda_mail.py
 !shared/eda_registration.py
 !shared/eda_local_mcp.py
+!shared/eda_menu_preferences.py
+!shared/eda_menu_profile.py
 !shared/eda_mcp_roles.py
 !shared/eda_recipe_lines.py
 !shared/eda_recipes.py
@@ -74,6 +76,7 @@
 !tests/test_lavka_owner.py
 !tests/test_local_mcp.py
 !tests/test_menu_contract.py
+!tests/test_menu_preferences.py
 !tests/test_mcp_roles.py
 !tests/test_shopping.py
 !tests/test_unitools.py

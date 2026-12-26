@@ -13,7 +13,7 @@ from fatsecret_connector.server import INSTRUCTIONS, register_personal_tools
 
 from eda_invites import ROLE
 from eda_oauth import METADATA, BearerGate, Settings
-from eda_products import diet_catalog_available, diet_choices
+from eda_products import diet_catalog_available, diet_choices, diet_lists
 from eda_users import as_user, bind_user, storage_connection
 from eda_workers import WorkerTools
 
@@ -57,25 +57,19 @@ def get_food_preferences() -> dict:
     try:
         with storage_connection(None, None, snapshot=True) as c:
             bind_user(c)
-            # The account and its schema are optional. Never reveal whether a private list exists.
-            if c.execute("""SELECT row_security_active(to_regclass(
-                    format('%I.eda_food_preferences', current_schema()))) AS ready""").fetchone()['ready']:
-                row = c.execute("""
-                    SELECT allergies, preferences, unwanted FROM eda_food_preferences
-                    WHERE share_mcp AND user_id = current_setting('eda.user_id')::uuid
-                """).fetchone()
-                if row:
-                    if diet_catalog_available(c):
-                        choices = diet_choices(c)
-                        if choices:
-                            row['catalog'] = choices
-                        for item in choices:
-                            label = (item['name'] if item['kind'] == 'food'
-                                     else 'Вся категория «' + item['path'] + '» с подкатегориями')
-                            if label not in row[item['list_name']]:
-                                row[item['list_name']].append(label)
-                    return {'available': True, **row}
-            return {'available': False}
+            row = diet_lists(c, for_mcp=True)
+            if not row:
+                return {'available': False}
+            if diet_catalog_available(c):
+                choices = diet_choices(c)
+                if choices:
+                    row['catalog'] = choices
+                for item in choices:
+                    label = (item['name'] if item['kind'] == 'food'
+                             else 'Вся категория «' + item['path'] + '» с подкатегориями')
+                    if label not in row[item['list_name']]:
+                        row[item['list_name']].append(label)
+            return {'available': True, **row}
     except Exception:
         raise RuntimeError('Food preferences unavailable') from None
 
