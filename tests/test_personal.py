@@ -157,7 +157,7 @@ def test_menu_reloads_current_profile_and_consent(personal, preview):
             ALTER TABLE eda_food_preferences ENABLE ROW LEVEL SECURITY;
             CREATE POLICY own ON eda_food_preferences USING (user_id=current_setting('eda.user_id')::uuid);
             GRANT SELECT ON eda_food_preferences TO {};
-            INSERT INTO eda_food_preferences SELECT id, ARRAY['Золотое зерно'], ARRAY['Рис сухой'],
+            INSERT INTO eda_food_preferences SELECT id, ARRAY['Золотое зерно', 'Яйца'], ARRAY['Рис сухой'],
                 ARRAY[]::text[], true, CASE WHEN local_owner THEN '370' ELSE '330' END FROM users
         """).format(sql.Identifier(d.oauth_role)))
         enable_products(c, d.oauth_role)
@@ -182,6 +182,20 @@ def test_menu_reloads_current_profile_and_consent(personal, preview):
         result = check_mcp_menu(catalog, request, facts, read_goals=saved_goals)
         assert result['status'] == 'ok' and result['favorites'] == ['Рис сухой']
         assert result['goals']['targets']['calories_kcal'] == '375'
+        egg = catalog['options'][2]
+        for revision, decision in enumerate(('confirmed', 'rejected'), start=1):
+            with psycopg.connect(d.admin) as c:
+                c.execute("""INSERT INTO culinary_decisions(user_id, food_id, food_revision, form_id,
+                             decision, revision) VALUES (%s, %s, %s, 'fdc-171287', %s, %s)""",
+                          (guest, egg['food_id'], egg['food_revision'], decision, revision))
+            fresh = check_mcp_menu(catalog, request, facts)
+            if decision == 'confirmed':
+                assert fresh['status'] == 'infeasible' and 'Яйца' in fresh['reason']
+                assert fresh['issues'][0]['line_id'] == 'protein'
+                with as_user(d.owner, data_dsn=d.login):
+                    assert check_account_menu(catalog, replacement, facts)['status'] == 'ok'
+            else:
+                assert fresh['status'] == 'ok'
         saved = check_mcp_menu(catalog, inherited, facts, read_goals=saved_goals)
         assert saved['goals']['targets'] == {'calories_kcal': '330'}
         result = check_mcp_menu(catalog, replacement, facts, dish=cases['replace']['response']['dish'])

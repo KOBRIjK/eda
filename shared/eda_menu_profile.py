@@ -20,6 +20,20 @@ def _foods(c, ids):
             """, (ids,)):
         aliases[row['food_id']].append(row['name'])
         products[row['food_id']][row['product_id']] = row['revision']
+    # K1 is optional. Only current, confirmed links in this profile supply aliases.
+    # A name such as "pepper" that denotes several concepts is not an alias proof.
+    if c.execute("""SELECT to_regclass(format('%I.culinary_links', current_schema())) IS NOT NULL
+                    AS installed""").fetchone()['installed']:
+        for row in c.execute("""
+                SELECT l.food_id::text, n.name
+                FROM culinary_links l JOIN culinary_forms f USING (form_id)
+                JOIN culinary_names n USING (ingredient_id)
+                WHERE l.status='confirmed' AND l.food_id=ANY(%s::uuid[]) AND NOT EXISTS (
+                    SELECT 1 FROM culinary_names other
+                    WHERE other.name_key=n.name_key AND other.ingredient_id<>n.ingredient_id
+                )
+                """, (ids,)):
+            aliases[row['food_id']].append(row['name'])
     rows = c.execute("""
         WITH RECURSIVE tree AS (
             SELECT category_id, ARRAY[category_id::text] AS ids FROM food_categories WHERE parent_id IS NULL
@@ -41,7 +55,9 @@ def _current_profile(c, ids, for_mcp, read_goals):
     if not c.execute("""
             SELECT row_security_active(to_regclass(format('%I.products', current_schema())))
                AND row_security_active(to_regclass(format('%I.catalog_foods', current_schema())))
-               AND row_security_active(to_regclass(format('%I.food_categories', current_schema()))) AS ready
+               AND row_security_active(to_regclass(format('%I.food_categories', current_schema())))
+               AND (to_regclass(format('%I.culinary_links', current_schema())) IS NULL OR
+                    row_security_active(to_regclass(format('%I.culinary_decisions', current_schema())))) AS ready
             """).fetchone()['ready']:
         return None
     goals = read_goals(c) if read_goals else Goals()
