@@ -1,0 +1,138 @@
+ingredient_id,name,aliases
+tomato,Помидор,tomato|томат
+cucumber,Огурец,cucumber
+bell-pepper,Перец сладкий,bell pepper|сладкий перец|болгарский перец|перец болгарский|перец|pepper|sweet pepper
+chili,Перец чили,chili|чили|острый перец|перец
+zucchini,Кабачок,zucchini|цукини
+eggplant,Баклажан,eggplant
+pumpkin,Тыква,pumpkin
+green-peas,Зелёный горошек,green peas
+asparagus,Спаржа,asparagus
+cabbage,Капуста белокочанная,cabbage|белокочанная капуста
+red-cabbage,Капуста краснокочанная,red cabbage
+napa-cabbage,Капуста пекинская,napa cabbage
+broccoli,Брокколи,broccoli
+cauliflower,Цветная капуста,cauliflower
+potato,Картофель,potato|картошка
+carrot,Морковь,carrot
+beet,Свёкла,beet
+radish,Редис,radish
+onion,Репчатый лук,onion|лук
+garlic,Чеснок,garlic
+ginger,Имбирь,ginger
+spinach,Шпинат,spinach
+romaine,Салат романо,romaine
+iceberg,Салат айсберг,iceberg
+celery,Сельдерей,celery
+scallion,Зелёный лук,scallion
+parsley,Петрушка,parsley
+dill,Укроп,dill
+champignon,Шампиньоны,champignon
+chanterelle,Лисички,chanterelle
+oyster-mushroom,Вешенки,oyster mushroom
+shiitake,Шиитаке,shiitake
+apple,Яблоко,apple
+pear,Груша,pear
+banana,Банан,banana
+orange,Апельсин,orange
+lemon,Лимон,lemon
+lime,Лайм,lime
+kiwi,Киви,kiwi
+avocado,Авокадо,avocado
+pineapple,Ананас,pineapple
+mango,Манго,mango
+peach,Персик,peach
+nectarine,Нектарин,nectarine
+apricot,Абрикос,apricot
+plum,Слива,plum
+pomegranate,Гранат,pomegranate
+watermelon,Арбуз,watermelon
+raspberry,Малина,raspberry
+strawberry,Клубника,strawberry
+blueberry,Голубика,blueberry
+grape,Виноград,grape
+sweet-cherry,Черешня,sweet cherry
+sour-cherry,Вишня,sour cherry
+dates,Финики,dates
+buckwheat,Гречка,buckwheat|гречневая крупа
+rice,Рис,rice|белый рис|рис белый|бурый рис|рис бурый
+oats,Овсяные хлопья,oats|овсянка|хлопья овсяные
+barley,Перловка,barley|перловая крупа
+semolina,Манка,semolina|манная крупа
+millet,Пшено,millet
+bulgur,Булгур,bulgur
+couscous,Кускус,couscous
+quinoa,Киноа,quinoa
+pasta,Макароны,pasta|паста
+lentil,Чечевица,lentil
+chickpea,Нут,chickpea
+red-bean,Фасоль красная,red bean
+white-bean,Фасоль белая,white bean
+split-pea,Горох колотый,split pea
+tofu,Тофу,tofu
+milk,Молоко,milk
+cream,Сливки,cream
+sour-cream,Сметана,sour cream
+yogurt,Йогурт,yogurt|натуральный йогурт|греческий йогурт|йогурт греческий|yoghurt
+cottage-cheese,Зернёный творог,cottage cheese|творог
+gouda,Гауда,gouda
+mozzarella,Моцарелла,mozzarella
+parmesan,Пармезан,parmesan
+cheddar,Чеддер,cheddar
+brie,Бри,brie
+camembert,Камамбер,camembert
+feta,Фета,feta
+ricotta,Рикотта,ricotta
+egg,Яйцо,egg|яйцо куриное|куриное яйцо|яйца
+egg-white,Яичный белок,egg white
+egg-yolk,Яичный желток,egg yolk
+chicken-breast,Куриная грудка,chicken breast|грудка куриная
+chicken-thigh,Куриное бедро,chicken thigh
+turkey-breast,Грудка индейки,turkey breast
+pork-tenderloin,Свиная вырезка,pork tenderloin
+ground-beef,Говяжий фарш,ground beef
+cod,Треска,cod
+trout,Форель,trout
+pollock,Минтай,pollock
+tuna,Тунец,tuna
+herring,Сельдь,herring
+mackerel,Скумбрия,mackerel
+salmon,Лосось,salmon
+tilapia,Тилапия,tilapia
+shrimp,Креветки,shrimp
+mussel,Мидии,mussel
+squid,Кальмар,squid
+rye-bread,Ржаной хлеб,rye bread
+whole-wheat-bread,Цельнозерновой хлеб,whole wheat bread
+white-bread,Белый хлеб,white bread
+wheat-flour,Пшеничная мука,wheat flour
+buckwheat-flour,Гречневая мука,buckwheat flour
+cornstarch,Кукурузный крахмал,cornstarch
+almond,Миндаль,almond
+walnut,Грецкий орех,walnut
+hazelnut,Фундук,hazelnut
+cashew,Кешью,cashew
+pistachio,Фисташки,pistachio
+pecan,Пекан,pecan
+peanut,Арахис,peanut
+flax,Семена льна,flax
+sesame,Кунжут,sesame
+chia,Семена чиа,chia|чиа
+pumpkin-seeds,Семена тыквы,pumpkin seeds
+sunflower-seeds,Семечки подсолнечника,sunflower seeds
+olive-oil,Оливковое масло,olive oil
+sunflower-oil,Подсолнечное масло,sunflower oil
+flaxseed-oil,Льняное масло,flaxseed oil
+sesame-oil,Кунжутное масло,sesame oil
+coconut-oil,Кокосовое масло,coconut oil
+butter,Сливочное масло,butter
+honey,Мёд,honey
+sugar,Сахар,sugar
+dark-chocolate,Тёмный шоколад,dark chocolate
+cocoa,Какао-порошок,cocoa|какао
+salt,Соль,salt
+black-pepper,Перец чёрный,black pepper|чёрный перец|перец|pepper
+cinnamon,Корица,cinnamon
+paprika,Паприка,paprika
+turmeric,Куркума,turmeric
+water,Вода,water

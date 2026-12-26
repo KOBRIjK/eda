@@ -1,0 +1,165 @@
+fdc_id,ingredient_id,name,state,weighing_basis,taste,texture,methods,groups
+170457,tomato,Помидор красный,fresh,before_cooking,Кисло-сладкий,Сочный,Без нагрева|Обжарка|Запекание|Варка|Тушение|Измельчение,salad_veg|hot_veg|omelet_veg
+168409,cucumber,Огурец с кожурой,fresh,as_served,Свежий,Хрустящий,Без нагрева,salad_veg
+170108,bell-pepper,Перец сладкий красный,fresh,before_cooking,Сладковатый,Хрустящий,Без нагрева|Обжарка|Запекание|Тушение,salad_veg|hot_veg|omelet_veg
+170427,bell-pepper,Перец сладкий зелёный,fresh,before_cooking,Сладковатый,Хрустящий,Без нагрева|Обжарка|Запекание|Тушение,salad_veg|hot_veg|omelet_veg
+169383,bell-pepper,Перец сладкий жёлтый,fresh,before_cooking,Сладковатый,Хрустящий,Без нагрева|Обжарка|Запекание|Тушение,salad_veg|hot_veg|omelet_veg
+170106,chili,Перец чили красный,fresh,before_cooking,Острый,Плотный,Без нагрева|Обжарка|Тушение,chili
+169291,zucchini,Кабачок цукини с кожурой,fresh,before_cooking,Мягкий,Плотный,Варка|Запекание|Обжарка|Тушение,hot_veg|omelet_veg
+169228,eggplant,Баклажан,fresh,before_cooking,Мягкий,Плотный,Варка|Запекание|Обжарка|Тушение,hot_veg
+168448,pumpkin,Тыква,fresh,before_cooking,Сладковатый,Плотный,Варка|Запекание|Тушение,hot_veg|puree_veg
+170419,green-peas,Горошек зелёный,fresh,before_cooking,Мягкий,Плотный,Варка|Запекание|Обжарка|Тушение,hot_veg|boiled_veg
+168389,asparagus,Спаржа,fresh,before_cooking,Мягкий,Плотный,Варка|Запекание|Обжарка|Тушение,hot_veg|boiled_veg
+169975,cabbage,Капуста белокочанная,fresh,before_cooking,Мягкий,Хрустящий,Без нагрева|Варка|Обжарка|Тушение,salad_veg
+169977,red-cabbage,Капуста краснокочанная,fresh,before_cooking,Мягкий,Хрустящий,Без нагрева|Варка|Обжарка|Тушение,salad_veg
+169979,napa-cabbage,Капуста пекинская,fresh,as_served,Мягкий,Хрустящий,Без нагрева|Варка|Обжарка|Тушение,salad_veg|salad_leaves
+170379,broccoli,Брокколи,fresh,before_cooking,Мягкий,Плотный,Варка|Запекание|Обжарка|Тушение,hot_veg|boiled_veg|puree_veg
+169986,cauliflower,Капуста цветная,fresh,before_cooking,Мягкий,Плотный,Варка|Запекание|Обжарка|Тушение,hot_veg|boiled_veg|puree_veg
+170026,potato,Картофель сырой с кожурой,raw,before_cooking,Нейтральный,Плотный,Варка|Запекание|Обжарка|Тушение,potato
+170393,carrot,Морковь,fresh,before_cooking,Сладковатый,Хрустящий,Без нагрева|Варка|Запекание|Обжарка|Тушение,salad_veg|hot_veg|boiled_veg|puree_veg
+169145,beet,Свёкла,fresh,before_cooking,Сладковатый,Плотный,Варка|Запекание|Тушение,hot_veg
+169276,radish,Редис,fresh,as_served,Свежий,Хрустящий,Без нагрева,salad_veg
+170000,onion,Лук репчатый,fresh,before_cooking,Острый,Плотный,Без нагрева|Варка|Запекание|Обжарка|Тушение|Измельчение,aromatics
+169230,garlic,Чеснок,fresh,before_cooking,Острый,Плотный,Без нагрева|Варка|Запекание|Обжарка|Тушение|Измельчение,aromatics
+169231,ginger,Корень имбиря,fresh,before_cooking,Острый,Плотный,Без нагрева|Варка|Запекание|Обжарка|Тушение|Измельчение,aromatics
+168462,spinach,Шпинат,fresh,as_served,Травянистый,Листовой,Без нагрева|Варка|Обжарка|Тушение,omelet_veg|salad_leaves
+169247,romaine,Салат романо,fresh,as_served,Свежий,Хрустящий,Без нагрева,salad_leaves
+169248,iceberg,Салат айсберг,fresh,as_served,Свежий,Хрустящий,Без нагрева,salad_leaves
+169988,celery,Сельдерей,fresh,as_served,Свежий,Хрустящий,Без нагрева,salad_veg
+170005,scallion,Лук зелёный,fresh,as_served,Травянистый,Листовой,Без нагрева|Измельчение,herbs
+170416,parsley,Петрушка свежая,fresh,as_served,Травянистый,Листовой,Без нагрева|Измельчение,herbs
+172233,dill,Укроп свежий,fresh,as_served,Травянистый,Листовой,Без нагрева|Измельчение,herbs
+169251,champignon,Шампиньоны белые,fresh,before_cooking,Грибной,Упругий,Варка|Запекание|Обжарка|Тушение,mushrooms
+168422,chanterelle,Лисички,fresh,before_cooking,Грибной,Упругий,Варка|Запекание|Обжарка|Тушение,mushrooms
+168580,oyster-mushroom,Вешенки,fresh,before_cooking,Грибной,Упругий,Варка|Запекание|Обжарка|Тушение,mushrooms
+169242,shiitake,Шиитаке,fresh,before_cooking,Грибной,Упругий,Варка|Запекание|Обжарка|Тушение,mushrooms
+171688,apple,Яблоко с кожурой,fresh,as_served,Кисло-сладкий,Хрустящий,Без нагрева|Запекание|Измельчение,fruit|porridge_fruit
+169118,pear,Груша,fresh,as_served,Кисло-сладкий,Хрустящий,Без нагрева|Запекание|Измельчение,fruit|porridge_fruit
+173944,banana,Банан,fresh,as_served,Сладкий,Мягкий,Без нагрева|Измельчение,fruit|porridge_fruit
+169097,orange,Апельсин,fresh,as_served,Кисло-сладкий,Сочный,Без нагрева|Измельчение,fruit
+167746,lemon,Лимон без кожуры,fresh,as_served,Кислый,Сочный,Без нагрева|Измельчение,acid
+168155,lime,Лайм,fresh,as_served,Кислый,Сочный,Без нагрева|Измельчение,acid
+168153,kiwi,Киви зелёный,fresh,as_served,Кисло-сладкий,Сочный,Без нагрева|Измельчение,fruit
+171705,avocado,Авокадо,fresh,as_served,Мягкий,Кремовый,Без нагрева|Измельчение,avocado
+169124,pineapple,Ананас,fresh,as_served,Кисло-сладкий,Сочный,Без нагрева|Измельчение,fruit
+169910,mango,Манго,fresh,as_served,Сладкий,Мягкий,Без нагрева|Измельчение,fruit
+169928,peach,Персик жёлтый,fresh,as_served,Кисло-сладкий,Сочный,Без нагрева|Измельчение,fruit|porridge_fruit
+169914,nectarine,Нектарин,fresh,as_served,Кисло-сладкий,Сочный,Без нагрева|Измельчение,fruit|porridge_fruit
+171697,apricot,Абрикос,fresh,as_served,Кисло-сладкий,Сочный,Без нагрева|Измельчение,fruit|porridge_fruit
+169949,plum,Слива,fresh,as_served,Кисло-сладкий,Сочный,Без нагрева|Измельчение,fruit|porridge_fruit
+169134,pomegranate,Гранат,fresh,as_served,Кисло-сладкий,Сочный,Без нагрева|Измельчение,fruit
+167765,watermelon,Арбуз,fresh,as_served,Сладкий,Сочный,Без нагрева,fruit
+167755,raspberry,Малина,fresh,as_served,Кисло-сладкий,Сочный,Без нагрева|Измельчение,berries
+167762,strawberry,Клубника,fresh,as_served,Кисло-сладкий,Сочный,Без нагрева|Измельчение,berries
+171711,blueberry,Голубика,fresh,as_served,Кисло-сладкий,Сочный,Без нагрева|Измельчение,berries
+174683,grape,Виноград красный или зелёный,fresh,as_served,Кисло-сладкий,Сочный,Без нагрева|Измельчение,berries
+171719,sweet-cherry,Черешня,fresh,as_served,Кисло-сладкий,Сочный,Без нагрева|Измельчение,berries
+173954,sour-cherry,Вишня,fresh,as_served,Кисло-сладкий,Сочный,Без нагрева|Измельчение,berries
+168191,dates,Финики Меджул,dried,as_served,Сладкий,Вязкий,Без нагрева|Измельчение,dried_fruit
+170685,buckwheat,Гречка обжаренная сухая,dry,before_cooking,Нейтральный,Сыпучий,Варка,side_grain
+169756,rice,Рис белый длиннозёрный сухой,dry,before_cooking,Нейтральный,Сыпучий,Варка,porridge|side_grain|rice
+169703,rice,Рис бурый длиннозёрный сухой,dry,before_cooking,Нейтральный,Сыпучий,Варка,side_grain|rice
+173904,oats,Хлопья овсяные сухие,dry,before_cooking,Нейтральный,Сыпучий,Варка,porridge|oats
+170284,barley,Крупа перловая сухая,dry,before_cooking,Нейтральный,Сыпучий,Варка,side_grain
+168933,semolina,Крупа манная сухая,dry,before_cooking,Нейтральный,Сыпучий,Варка,porridge
+169702,millet,Пшено сухое,dry,before_cooking,Нейтральный,Сыпучий,Варка,porridge|side_grain
+170688,bulgur,Булгур сухой,dry,before_cooking,Нейтральный,Сыпучий,Варка,side_grain
+169699,couscous,Кускус сухой,dry,before_cooking,Нейтральный,Сыпучий,Варка,side_grain
+168874,quinoa,Киноа сухая,dry,before_cooking,Нейтральный,Сыпучий,Варка,side_grain
+170686,buckwheat,Гречка варёная,boiled,after_cooking,Нейтральный,Рассыпчатый,Без нагрева|Разогрев|Обжарка,side_grain
+169757,rice,Рис белый длиннозёрный варёный без соли,boiled,after_cooking,Нейтральный,Рассыпчатый,Без нагрева|Разогрев|Обжарка,side_grain|rice
+169704,rice,Рис бурый длиннозёрный варёный,boiled,after_cooking,Нейтральный,Рассыпчатый,Без нагрева|Разогрев|Обжарка,side_grain|rice
+173905,oats,Каша овсяная на воде без соли,boiled,after_cooking,Мягкий,Вязкий,Без нагрева|Разогрев,porridge|oats
+170285,barley,Перловка варёная,boiled,after_cooking,Нейтральный,Рассыпчатый,Без нагрева|Разогрев|Обжарка,side_grain
+168871,millet,Пшено варёное,boiled,after_cooking,Нейтральный,Рассыпчатый,Без нагрева|Разогрев|Обжарка,porridge|side_grain
+170287,bulgur,Булгур варёный,boiled,after_cooking,Нейтральный,Рассыпчатый,Без нагрева|Разогрев|Обжарка,side_grain
+169700,couscous,Кускус готовый,boiled,after_cooking,Нейтральный,Рассыпчатый,Без нагрева|Разогрев|Обжарка,side_grain
+168917,quinoa,Киноа варёная,boiled,after_cooking,Нейтральный,Рассыпчатый,Без нагрева|Разогрев|Обжарка,side_grain
+168927,pasta,Макароны сухие,dry,before_cooking,Нейтральный,Сыпучий,Варка,pasta
+168928,pasta,Макароны варёные без соли,boiled,after_cooking,Нейтральный,Упругий,Без нагрева|Разогрев|Обжарка,pasta
+172420,lentil,Чечевица сухая,dry,before_cooking,Нейтральный,Сыпучий,Варка,pulses
+173756,chickpea,Нут сухой,dry,before_cooking,Нейтральный,Сыпучий,Варка,pulses
+173744,red-bean,Фасоль красная сухая,dry,before_cooking,Нейтральный,Сыпучий,Варка,pulses
+175202,white-bean,Фасоль белая сухая,dry,before_cooking,Нейтральный,Сыпучий,Варка,pulses
+172428,split-pea,Горох зелёный колотый сухой,dry,before_cooking,Нейтральный,Сыпучий,Варка,pulses
+172421,lentil,Чечевица варёная без соли,boiled,after_cooking,Мягкий,Плотный,Без нагрева|Разогрев|Измельчение|Тушение,pulses|salad_pulses
+173757,chickpea,Нут варёный без соли,boiled,after_cooking,Мягкий,Плотный,Без нагрева|Разогрев|Измельчение|Тушение,pulses|salad_pulses
+172475,tofu,Тофу твёрдый с сульфатом кальция,ready,as_served,Мягкий,Плотный,Обжарка|Запекание|Без нагрева|Тушение,tofu
+172217,milk,"Молоко цельное 3,25%",ready,as_served,Молочный,Жидкий,Без нагрева|Варка|Смешивание|Запекание,milk
+172205,milk,Молоко 2%,ready,as_served,Молочный,Жидкий,Без нагрева|Варка|Смешивание|Запекание,milk
+170872,milk,Молоко 1% с витаминами A и D,ready,as_served,Молочный,Жидкий,Без нагрева|Варка|Смешивание|Запекание,milk
+173432,milk,Молоко обезжиренное,ready,as_served,Молочный,Жидкий,Без нагрева|Варка|Смешивание|Запекание,milk
+170859,cream,Сливки жирные для взбивания,ready,as_served,Сливочный,Жидкий,Без нагрева|Смешивание|Тушение|Разогрев,cream
+171257,sour-cream,Сметана,ready,as_served,Кисломолочный,Кремовый,Без нагрева|Смешивание,dressing
+171284,yogurt,Йогурт натуральный из цельного молока,ready,as_served,Кисломолочный,Кремовый,Без нагрева|Смешивание,plain_yogurt|dressing
+171304,yogurt,Йогурт греческий из цельного молока,ready,as_served,Кисломолочный,Кремовый,Без нагрева|Смешивание,plain_yogurt|dressing|spread
+170894,yogurt,Йогурт греческий обезжиренный,ready,as_served,Кисломолочный,Кремовый,Без нагрева|Смешивание,plain_yogurt|dressing|spread
+172182,cottage-cheese,Творог зернёный 2%,ready,as_served,Кисломолочный,Зернистый,Без нагрева|Измельчение|Запекание|Смешивание,fresh_curd|spread
+171241,gouda,Сыр гауда,ready,as_served,Молочный,Упругий,Без нагрева|Обжарка|Запекание,melting_cheese
+170845,mozzarella,Сыр моцарелла из цельного молока,ready,as_served,Молочный,Упругий,Без нагрева|Обжарка|Запекание,melting_cheese|salad_cheese
+170848,parmesan,Сыр пармезан твёрдый,ready,as_served,Солёный,Твёрдый,Без нагрева|Измельчение,hard_cheese
+173414,cheddar,Сыр чеддер,ready,as_served,Молочный,Упругий,Без нагрева|Обжарка|Запекание,melting_cheese
+172177,brie,Сыр бри,ready,as_served,Сливочный,Мягкий,Без нагрева|Обжарка|Запекание,melting_cheese
+172178,camembert,Сыр камамбер,ready,as_served,Сливочный,Мягкий,Без нагрева|Обжарка|Запекание,melting_cheese
+173420,feta,Сыр фета,ready,as_served,Солёный,Крошащийся,Без нагрева,salad_cheese
+170851,ricotta,Сыр рикотта из цельного молока,ready,as_served,Молочный,Мягкий,Без нагрева|Измельчение|Запекание|Смешивание,fresh_curd|spread
+171287,egg,Яйцо куриное сырое,raw,before_cooking,Мягкий,Жидкий,Варка|Запекание|Обжарка,whole_egg
+172183,egg-white,Белок куриного яйца сырой,raw,before_cooking,Мягкий,Жидкий,Варка|Запекание|Обжарка,egg_parts
+172184,egg-yolk,Желток куриного яйца сырой,raw,before_cooking,Мягкий,Жидкий,Варка|Запекание|Обжарка,egg_parts
+173424,egg,Яйцо куриное варёное вкрутую,boiled,after_cooking,Мягкий,Плотный,Без нагрева|Измельчение,whole_egg
+171474,chicken-breast,Куриная грудка с кожей сырая,raw,before_cooking,Мясной,Волокнистый,Варка|Запекание|Обжарка|Тушение,poultry
+171477,chicken-breast,Куриная грудка без кожи запечённая,baked,after_cooking,Мясной,Волокнистый,Без нагрева|Разогрев,poultry
+172385,chicken-thigh,Куриное бедро с кожей сырое,raw,before_cooking,Мясной,Волокнистый,Варка|Запекание|Обжарка|Тушение,poultry
+172388,chicken-thigh,Куриное бедро без кожи запечённое,baked,after_cooking,Мясной,Волокнистый,Без нагрева|Разогрев,poultry
+171098,turkey-breast,Грудка индейки без кожи сырая,raw,before_cooking,Мясной,Волокнистый,Варка|Запекание|Обжарка|Тушение,poultry
+168249,pork-tenderloin,Вырезка свиная постная сырая,raw,before_cooking,Мясной,Волокнистый,Варка|Запекание|Обжарка|Тушение,meat
+174030,ground-beef,Фарш говяжий 10% жира сырой,raw,before_cooking,Мясной,Измельчённый,Запекание|Обжарка|Тушение,mince
+174036,ground-beef,Фарш говяжий 20% жира сырой,raw,before_cooking,Мясной,Измельчённый,Запекание|Обжарка|Тушение,mince
+171955,cod,Треска атлантическая сырая,raw,before_cooking,Рыбный,Слоистый,Варка|Запекание|Обжарка|Тушение,white_fish
+171956,cod,Треска атлантическая запечённая,baked,after_cooking,Рыбный,Слоистый,Без нагрева|Разогрев,white_fish
+173717,trout,Форель радужная фермерская сырая,raw,before_cooking,Рыбный,Слоистый,Варка|Запекание|Обжарка|Тушение,salmonids
+173725,pollock,Минтай сырой,raw,before_cooking,Рыбный,Слоистый,Варка|Запекание|Обжарка|Тушение,white_fish
+173709,tuna,Тунец консервированный в воде без жидкости,canned,as_served,Рыбный,Слоистый,Без нагрева,canned_fish
+175116,herring,Сельдь атлантическая сырая,raw,before_cooking,Рыбный,Слоистый,Варка|Запекание|Обжарка|Тушение,oily_fish
+175119,mackerel,Скумбрия атлантическая сырая,raw,before_cooking,Рыбный,Слоистый,Варка|Запекание|Обжарка|Тушение,oily_fish
+175167,salmon,Лосось атлантический фермерский сырой,raw,before_cooking,Рыбный,Слоистый,Варка|Запекание|Обжарка|Тушение,salmonids
+175168,salmon,Лосось атлантический фермерский запечённый,baked,after_cooking,Рыбный,Слоистый,Без нагрева|Разогрев,salmonids
+175176,tilapia,Тилапия сырая,raw,before_cooking,Рыбный,Слоистый,Варка|Запекание|Обжарка|Тушение,white_fish
+174210,shrimp,Креветки сырые,raw,before_cooking,Морской,Упругий,Варка|Обжарка|Тушение,seafood
+174216,mussel,Мидии синие сырые,raw,before_cooking,Морской,Упругий,Варка|Обжарка|Тушение,seafood
+174223,squid,Кальмар сырой,raw,before_cooking,Морской,Упругий,Варка|Обжарка|Тушение,seafood
+172684,rye-bread,Хлеб ржаной,ready,as_served,Хлебный,Пористый,Без нагрева|Поджаривание,bread
+172688,whole-wheat-bread,Хлеб цельнозерновой пшеничный,ready,as_served,Хлебный,Пористый,Без нагрева|Поджаривание,bread
+174925,white-bread,Хлеб белый поджаренный,toasted,after_cooking,Хлебный,Хрустящий,Без нагрева,bread
+169761,wheat-flour,Мука пшеничная белая,dry,before_cooking,Нейтральный,Порошок,Варка|Запекание|Обжарка,flour
+170687,buckwheat-flour,Мука гречневая цельнозерновая,dry,before_cooking,Нейтральный,Порошок,Варка|Запекание|Обжарка,flour
+169698,cornstarch,Крахмал кукурузный,dry,before_cooking,Нейтральный,Порошок,Варка|Запекание|Обжарка,thickener
+170567,almond,Миндаль,ready,as_served,Ореховый,Хрустящий,Без нагрева|Измельчение|Запекание,nuts
+170187,walnut,Орех грецкий,ready,as_served,Ореховый,Хрустящий,Без нагрева|Измельчение|Запекание,nuts
+170581,hazelnut,Фундук,ready,as_served,Ореховый,Хрустящий,Без нагрева|Измельчение|Запекание,nuts
+170162,cashew,Кешью сырой,raw,before_cooking,Ореховый,Хрустящий,Поджаривание|Запекание,nuts
+170184,pistachio,Фисташки сырые,raw,before_cooking,Ореховый,Хрустящий,Поджаривание|Запекание,nuts
+170182,pecan,Пекан,ready,as_served,Ореховый,Хрустящий,Без нагрева|Измельчение|Запекание,nuts
+172430,peanut,Арахис сырой,raw,before_cooking,Ореховый,Хрустящий,Поджаривание|Запекание,peanut
+169414,flax,Семена льна,dry,before_cooking,Ореховый,Хрустящий,Без нагрева|Поджаривание,seeds
+170150,sesame,Кунжут неочищенный,dry,before_cooking,Ореховый,Хрустящий,Без нагрева|Поджаривание,seeds
+170554,chia,Семена чиа,dry,before_cooking,Нейтральный,Сыпучий,Смешивание,chia
+170556,pumpkin-seeds,Семена тыквы очищенные,dry,before_cooking,Ореховый,Хрустящий,Без нагрева|Поджаривание,seeds
+170562,sunflower-seeds,Семечки подсолнечника очищенные,dry,before_cooking,Ореховый,Хрустящий,Без нагрева|Поджаривание,seeds
+171413,olive-oil,Масло оливковое,ready,as_served,Маслянистый,Жидкий,Без нагрева|Обжарка|Запекание,salad_oil|pan_oil
+171025,sunflower-oil,Масло подсолнечное линолевое,ready,as_served,Маслянистый,Жидкий,Без нагрева|Обжарка|Запекание,salad_oil|pan_oil
+167702,flaxseed-oil,Масло льняное холодного отжима,ready,as_served,Ореховый,Жидкий,Без нагрева,salad_oil
+171016,sesame-oil,Масло кунжутное,ready,as_served,Ореховый,Жидкий,Без нагрева,salad_oil
+171412,coconut-oil,Масло кокосовое,ready,as_served,Кокосовый,Маслянистый,Обжарка|Запекание,pan_oil
+173430,butter,Масло сливочное несолёное,ready,as_served,Сливочный,Пластичный,Без нагрева|Запекание,butter
+173410,butter,Масло сливочное солёное,ready,as_served,Солёный,Пластичный,Без нагрева|Запекание,butter
+169640,honey,Мёд,ready,as_served,Сладкий,Вязкий,Без нагрева|Смешивание,sweetener
+169655,sugar,Сахар-песок,dry,before_cooking,Сладкий,Сыпучий,Без нагрева|Смешивание|Запекание,sweetener
+170273,dark-chocolate,Шоколад тёмный 70–85% какао,ready,as_served,Горько-сладкий,Твёрдый,Без нагрева|Измельчение|Запекание,chocolate
+169593,cocoa,Какао-порошок без сахара,dry,before_cooking,Горький,Порошок,Смешивание|Варка|Запекание,cocoa
+173468,salt,Соль поваренная,dry,before_cooking,Солёный,Сыпучий,Без нагрева|Смешивание|Варка,salt
+170931,black-pepper,Перец чёрный,dry,before_cooking,Пряный,Порошок,Без нагрева|Смешивание|Запекание|Тушение,savory_spice
+171320,cinnamon,Корица молотая,dry,before_cooking,Пряный,Порошок,Без нагрева|Смешивание|Запекание|Тушение,sweet_spice
+171329,paprika,Паприка,dry,before_cooking,Пряный,Порошок,Без нагрева|Смешивание|Запекание|Тушение,savory_spice
+172231,turmeric,Куркума молотая,dry,before_cooking,Пряный,Порошок,Без нагрева|Смешивание|Запекание|Тушение,savory_spice
+173647,water,Вода питьевая,ready,as_served,Нейтральный,Жидкий,Без нагрева|Смешивание|Варка,water
