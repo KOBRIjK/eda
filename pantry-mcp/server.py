@@ -1,7 +1,8 @@
 """Local pantry MCP. Data is shared by all stdio server instances."""
-from pathlib import Path
-
-ROOT = Path(__file__).resolve().parent
+# Both file and -m entry points must use the package's single tool registry.
+if __name__ == '__main__':
+    from pantry.server import main
+    raise SystemExit(main())
 
 import hashlib
 import json
@@ -13,12 +14,14 @@ from psycopg.types.json import Jsonb
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, localcontext
+from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
 from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel, Field, field_validator, model_serializer
 
+ROOT = Path(__file__).resolve().parent
 DATABASE_URL = os.environ.get('EDA_DATABASE_URL', '')
 SCHEMA = os.environ.get('PANTRY_SCHEMA', 'public')
 INSTRUCTIONS = """Домашние запасы пользователя. Это постоянное общее хранилище между чатами.
@@ -351,7 +354,7 @@ def backup_pantry() -> dict:
     return {'backup': str(path)}
 
 
-if __name__ == '__main__':
+def main():
     initialize()
     if os.environ.get('MCP_TRANSPORT') == 'stdio':
         mcp.run(transport='stdio')
