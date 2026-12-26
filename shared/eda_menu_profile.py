@@ -64,7 +64,7 @@ def _current_profile(c, ids, for_mcp, read_goals):
     return Profile(lists, diet_choices(c), _foods(c, ids), goals)
 
 
-def _check_current(catalog, request, compositions, *, for_mcp, read_goals, dish, tags):
+def _check_current(catalog, request, compositions, *, for_mcp, read_goals, dish, tags, ratios, scale_recipe):
     ids = {option['food_id'] for option in catalog['options']}
     ids.update(key[0] for key in compositions)
     ids.update(key[0] for composition in compositions.values() for key in composition.parts)
@@ -75,21 +75,26 @@ def _check_current(catalog, request, compositions, *, for_mcp, read_goals, dish,
     except psycopg.Error:
         # Never pass database diagnostics or a partially checked profile to the client.
         profile = None
-    return check_menu(profile, catalog, request, compositions, dish=dish, tags=tags)
+    return check_menu(profile, catalog, request, compositions, dish=dish, tags=tags,
+                      ratios=ratios, scale_recipe=scale_recipe)
 
 
-def check_mcp_menu(catalog, request, compositions, *, read_goals=None, dish=None, tags=()):
+def check_mcp_menu(catalog, request, compositions, *, read_goals=None, dish=None, tags=(),
+                   ratios=(), scale_recipe=False):
     """Internal MCP adapter. Recheck consent on every call, including after optimization."""
-    return _check_current(catalog, request, compositions, for_mcp=True, read_goals=read_goals, dish=dish, tags=tags)
+    return _check_current(catalog, request, compositions, for_mcp=True, read_goals=read_goals,
+                          dish=dish, tags=tags, ratios=ratios, scale_recipe=scale_recipe)
 
 
-def check_account_menu(catalog, request, compositions, *, read_goals=None, dish=None, tags=()):
+def check_account_menu(catalog, request, compositions, *, read_goals=None, dish=None, tags=(),
+                       ratios=(), scale_recipe=False):
     """Authenticated cabinet only. Its own profile is readable independently of MCP sharing."""
-    return _check_current(catalog, request, compositions, for_mcp=False, read_goals=read_goals, dish=dish, tags=tags)
+    return _check_current(catalog, request, compositions, for_mcp=False, read_goals=read_goals,
+                          dish=dish, tags=tags, ratios=ratios, scale_recipe=scale_recipe)
 
 
 def _optimize(check, catalog, request, compositions, *, read_goals=None, name=None,
-              ratios=(), scale_recipe=False, tolerances=None):
+              ratios=(), scale_recipe=False, tolerances=None, previous_request=None):
     # Keep CP-SAT out of account startup and never hold a transaction while solving.
     from meals.optimizer import OptimizationResult, optimize_meal
 
@@ -104,11 +109,13 @@ def _optimize(check, catalog, request, compositions, *, read_goals=None, name=No
     goals = before['goals']
     low, high = goals['minimum'], goals['maximum']
     bounds = {key: (low.get(key), high.get(key)) for key in low.keys() | high.keys()}
+    ratios = tuple(ratios)
     prepared = dict(request, targets=goals['targets'])
     result = optimize_meal(prepared, catalog, name=name, ratios=ratios, scale_recipe=scale_recipe,
-                           bounds=bounds, tolerances=tolerances)
+                           bounds=bounds, tolerances=tolerances, previous_request=previous_request)
 
-    after = check(catalog, request, compositions, read_goals=read_goals, dish=result.response.get('dish'))
+    after = check(catalog, request, compositions, read_goals=read_goals, dish=result.response.get('dish'),
+                  ratios=ratios, scale_recipe=scale_recipe)
     if after['status'] != 'ok':
         return refusal(after['status'], after['issues'])
     if after['goals'] != goals:

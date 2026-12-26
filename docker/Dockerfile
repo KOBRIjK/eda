@@ -23,7 +23,7 @@ COPY shared/eda_recipes.py shared/eda_unitools.py /app/
 COPY shared/eda_shopping.py /app/
 COPY yandex-lavka-mcp/scripts/import_cookies.py /sources/lavka/scripts/
 COPY meals-mcp/server.py meals-mcp/nutrition.py meals-mcp/backfill.py meals-mcp/recipes.py /app/meals/
-COPY meals-mcp/cp_sat.py meals-mcp/optimizer.py /app/meals/
+COPY meals-mcp/cp_sat.py meals-mcp/optimizer.py meals-mcp/verification.py /app/meals/
 USER app
 CMD ["python", "/app/pantry/server.py"]
 
