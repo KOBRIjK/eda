@@ -1,13 +1,13 @@
 """Only synthetic credentials, offline JWKS and disposable PostgreSQL schemas."""
 import asyncio
 import hashlib
-import json
 import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import jwt
@@ -20,6 +20,7 @@ from psycopg.conninfo import make_conninfo
 from eda_access import DATA_SCOPE, METADATA, SCOPE, Settings, create_app
 from eda_invites import enable_data, enable_social, manage, revoke_consent, setup
 from eda_users import as_user, bind_user
+from mcp_contract import assert_tools, text_result
 from test_users import database, migration
 
 RESOURCE = 'https://eda.example.invalid/mcp'
@@ -449,6 +450,7 @@ def test_mcp_authorization(access, monkeypatch):
             response = await client.get(path)
             assert response.json()['resource'] == RESOURCE
             assert response.json()['authorization_servers'] == [ISSUER]
+            assert response.json()['scopes_supported'] == ['eda:access']
         response = await client.post('/mcp', json=rpc)
         assert response.status_code == 401 and 'resource_metadata=' in response.headers['www-authenticate']
         assert (await client.post('/mcp', headers=bearer(), json=rpc)).status_code == 403
@@ -463,10 +465,10 @@ def test_mcp_authorization(access, monkeypatch):
         headers = bearer()
         response = await client.post('/mcp', headers=headers, json=rpc)
         assert response.status_code == 200
-        assert [tool['name'] for tool in response.json()['result']['tools']] == ['account_status']
+        assert_tools('access', response.json()['result']['tools'])
         rpc.update(method='tools/call', params={'name': 'account_status', 'arguments': {}})
         response = await client.post('/mcp', headers=headers, json=rpc)
-        assert not response.json()['result']['isError']
+        assert text_result(response.json()['result']) == {'authenticated': True, 'access': 'invited'}
         assert MAIL not in response.text.lower() and 'Bearer' not in response.text
         assert (await client.post('/mcp', headers=bearer(sub='other'), json=rpc)).status_code == 403
         access.manage('revoke')
@@ -658,20 +660,20 @@ def test_authenticated_pantry_and_meals(access, monkeypatch):
             result = await rpc(headers, 'tools/call', {'name': name, 'arguments': arguments})
             assert result['isError'] is fail, name
             if not fail:
-                return json.loads(result['content'][0]['text'])
+                return text_result(result)
 
         meta = (await client.get(METADATA)).json()
-        assert meta['scopes_supported'] == [SCOPE, DATA_SCOPE]
-        await rpc(bearer(sub='a'), 'tools/list', status=403)
-        tools = (await rpc(a, 'tools/list'))['tools']
-        assert {t['name'] for t in tools} == {
-            'account_status', 'pantry_status', 'list_stock', 'stock_history', 'receive_stock',
-            'calculate_stock_nutrition', 'set_stock_nutrition', 'change_stock',
-            'meals_status', 'get_meal', 'list_meals', 'save_meals', 'get_food_preferences',
-            'get_recipe', 'list_recipes', 'save_recipe', 'preview_recipe', 'save_recipe_portion'}
-        assert all('user_id' not in t['inputSchema']['properties'] for t in tools)
-        tool = next(t for t in tools if t['name'] == 'get_food_preferences')
-        assert tool['annotations']['readOnlyHint'] and not tool['inputSchema']['properties']
+        assert meta['scopes_supported'] == ['eda:access', 'eda:data']
+        for scope in ('eda:access', 'eda:data'):
+            await rpc(bearer(sub='a', scope=scope), 'tools/list', status=403)
+        for headers in (a, owner, bearer(sub='a', scope=scopes + ' eda:fatsecret')):
+            tools = (await rpc(headers, 'tools/list'))['tools']
+            assert_tools('data', tools)
+            assert all('user_id' not in t['inputSchema']['properties'] for t in tools)
+        await call(owner, 'backup_pantry', fail=True)
+        with psycopg.connect(d.admin) as c:
+            assert c.execute("""SELECT to_regclass('eda_food_preferences'), to_regclass('eda_food_choices'),
+                               to_regclass('products')""").fetchone() == (None, None, None)
         assert await call(a, 'get_food_preferences') == {'available': False}
         # Minimal fixture for the optional eda-web schema. Never expose rows without RLS.
         with psycopg.connect(d.admin) as c:
@@ -693,8 +695,12 @@ def test_authenticated_pantry_and_meals(access, monkeypatch):
             c.execute("UPDATE eda_food_preferences SET share_mcp=false")
         assert await call(a, 'get_food_preferences') == {'available': False}
         assert (await call(owner, 'list_stock'))['items'] == local
-        assert (await call(a, 'pantry_status'))['stock_batches'] == 0
-        assert (await call(b, 'meals_status'))['count'] == 0
+        assert await call(a, 'pantry_status') == {
+            'database': 'PostgreSQL', 'stock_batches': 0, 'unknown_quantities': 0,
+            'initial_inventory_needed': True, 'automatic_sync': False,
+            'units': {'g': 'граммы', 'ml': 'миллилитры', 'pcs': 'штуки', 'pack': 'упаковки'},
+            'note': 'Наличие записей не означает, что все запасы дома уже перечислены.'}
+        assert await call(b, 'meals_status') == {'database': 'PostgreSQL', 'count': 0, 'automatic_sync': False}
 
         template = json.loads(Path('/contracts/menu/v1/recipes.json').read_text(encoding='utf-8'))['omelet']
         created = await call(a, 'save_recipe', template=template, operation_key='template')
@@ -715,13 +721,27 @@ def test_authenticated_pantry_and_meals(access, monkeypatch):
         async def seed(headers, label):
             items = [{'name': label, 'unit': 'g', 'quantity': '100'}]
             args = dict(items=items, operation_key='same', reason='test')
-            item = (await call(headers, 'receive_stock', **args))['items'][0]
-            assert (await call(headers, 'receive_stock', **args))['already_applied']
+            receipt = await call(headers, 'receive_stock', **args)
+            item, = receipt['items']
+            assert receipt == dict(operation_key='same', already_applied=False, items=[
+                dict(items[0], id=str(UUID(item['id'])), revision=1, location='не уточнено', expires_on=None,
+                     note='', external_ids={}, nutrition=None, remaining_nutrition=None,
+                     updated_at=datetime.fromisoformat(item['updated_at']).isoformat())])
+            assert await call(headers, 'receive_stock', **args) == dict(receipt, already_applied=True)
             meal = {'name': label, 'ingredients': [{'name': label, 'grams': '5'}]}
             await call(headers, 'save_meals', fail=True, items=[meal], operation_key='same')
             meal['nutrition'] = dict(calories_kcal='8', protein_g='0', fat_g='0', carbs_g='2')
             saved = await call(headers, 'save_meals', items=[meal], operation_key='same')
-            return item['id'], saved['items'][0]['id']
+            card, = saved['items']
+            assert saved == dict(operation_key='same', already_applied=False, items=[
+                dict(id=str(UUID(card['id'])), name=label, grams=None, date=None, meal='', note='',
+                     status='planned', recipe='', revision=1, nutrition=dict(meal['nutrition'], source=''),
+                     ingredients=[dict(name=label, grams='5', note='')],
+                     updated_at=datetime.fromisoformat(card['updated_at']).isoformat())])
+            assert await call(headers, 'get_meal', meal_id=card['id']) == card
+            assert await call(headers, 'save_meals', items=[meal], operation_key='same') == dict(
+                saved, already_applied=True)
+            return item['id'], card['id']
 
         (aid, meal_id), (bid, _) = await asyncio.gather(seed(a, 'A'), seed(b, 'B'))
         assert aid != bid
