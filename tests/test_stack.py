@@ -98,6 +98,7 @@ if __name__ == '__main__':
     run('-m', 'pytest', '-q', '/tests/test_users.py', '/tests/test_access.py',
         '/tests/test_personal.py', '/tests/test_lavka_owner.py', '/tests/test_mcp_roles.py',
         '/tests/test_local_mcp.py', '/tests/test_menu_contract.py', '/tests/test_unitools.py',
+        '/tests/test_menu_preferences.py',
         '-p', 'no:cacheprovider', '--tb=short')
     test_migration()
     schema = 'startup_test_' + uuid4().hex
