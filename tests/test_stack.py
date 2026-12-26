@@ -97,6 +97,7 @@ if __name__ == '__main__':
     run('-m', 'pytest', '-q', '/tests/meals/test_server.py', '/tests/meals/test_optimizer.py',
         '-p', 'no:cacheprovider')
     run('-m', 'pytest', '-q', '/tests/test_users.py', '/tests/test_access.py',
+        '/tests/test_culinary.py',
         '/tests/test_personal.py', '/tests/test_lavka_owner.py', '/tests/test_mcp_roles.py',
         '/tests/test_recipe_lines.py',
         '/tests/test_local_mcp.py', '/tests/test_menu_contract.py', '/tests/test_unitools.py',
