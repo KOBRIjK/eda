@@ -92,19 +92,9 @@ def test_migration():
 
 
 if __name__ == '__main__':
-    os.environ['PYTHONPATH'] = '/app:/app/pantry'
-    run('/tests/pantry/test_server.py')
-    run('-m', 'pytest', '-q', '/tests/meals/test_server.py', '/tests/meals/test_optimizer.py',
-        '-p', 'no:cacheprovider')
-    run('-m', 'pytest', '-q', '/tests/test_users.py', '/tests/test_access.py',
-        '/tests/test_culinary.py',
-        '/tests/test_personal.py', '/tests/test_lavka_owner.py', '/tests/test_mcp_roles.py',
-        '/tests/test_menu_preferences.py',
-        '/tests/test_recipe_lines.py',
-        '/tests/test_local_mcp.py', '/tests/test_menu_contract.py', '/tests/test_unitools.py',
-        '/tests/test_recipes.py', '/tests/test_variants.py',
-        '/tests/test_shopping.py',
-        '-p', 'no:cacheprovider', '--tb=short')
+    # Keep the two test_server modules in separate interpreters.
+    for directory in ('/tests/pantry', '/tests/meals', '/tests'):
+        run('/tests/run_suite.py', directory)
     test_migration()
     schema = 'startup_test_' + uuid4().hex
     dsn = os.environ['EDA_DATABASE_URL']
@@ -113,8 +103,8 @@ if __name__ == '__main__':
     try:
         env = dict(os.environ, EDA_DATABASE_URL=make_conninfo(dsn, options=f'-csearch_path={schema}'), PANTRY_SCHEMA=schema, MCP_TRANSPORT='stdio')
         # EOF shuts down stdio after the actual server startup path has initialized tables.
-        for _ in range(2):
-            subprocess.run([sys.executable, '/app/pantry/server.py'], input='', text=True, env=env, check=True, timeout=20)
+        for args in (['/app/pantry/server.py'], ['-m', 'pantry.server']):
+            subprocess.run([sys.executable, *args], input='', text=True, env=env, check=True, timeout=20)
         with psycopg.connect(env['EDA_DATABASE_URL']) as c:
             tables = {r[0] for r in c.execute('SELECT tablename FROM pg_tables WHERE schemaname=%s', (schema,))}
             assert {'stock', 'operations', 'events', 'connector_state'} <= tables

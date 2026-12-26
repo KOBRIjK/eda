@@ -1,6 +1,5 @@
 """All writes are confined to a unique temporary PostgreSQL schema."""
 import hashlib
-import importlib.util
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -11,24 +10,24 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 import pytest
 
+from meals import server
+
 
 LABEL = dict(calories_kcal='120', protein_g='10', fat_g='4', carbs_g='11', source='label')
 
 
 @pytest.fixture
-def service():
-    spec = importlib.util.spec_from_file_location('meals_server', '/app/meals/server.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    module.SCHEMA = 'meals_test_' + uuid4().hex
-    with psycopg.connect(module.DATABASE_URL, autocommit=True) as c:
-        c.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(module.SCHEMA)))
+def service(monkeypatch):
+    schema = 'meals_test_' + uuid4().hex
+    monkeypatch.setattr(server, 'SCHEMA', schema)
+    with psycopg.connect(server.DATABASE_URL, autocommit=True) as c:
+        c.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(schema)))
     try:
-        module.initialize()
-        yield module
+        server.initialize()
+        yield server
     finally:
-        with psycopg.connect(module.DATABASE_URL, autocommit=True) as c:
-            c.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(module.SCHEMA)))
+        with psycopg.connect(server.DATABASE_URL, autocommit=True) as c:
+            c.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(schema)))
 
 
 def test_persistence_retry_and_search(service):
@@ -300,10 +299,10 @@ def test_units_round_once_and_exclusions(service):
             s.Ingredient(name='X', grams='1', nutrition=bad)
 
 
-def test_backfill_versions_atomicity_and_retry(service, monkeypatch):
+def test_backfill_versions_atomicity_and_retry(service):
     from meals import backfill
     s = service
-    monkeypatch.setattr(backfill, 'server', s)
+    assert backfill.server is s
     with s.connect(True) as c:
         for mid in ('legacy-1', 'legacy-2'):
             c.execute("""INSERT INTO meals(id,name,meal,note,recipe,status)
