@@ -34,7 +34,7 @@ LAVKA = dict.fromkeys((
     'order_history', 'get_order',
 ))
 ACCESS = {'account_status': None}
-DATA = {**ACCESS, **PANTRY, **MEALS, 'get_food_preferences': READ}
+DATA = {**ACCESS, **PANTRY, **MEALS, 'get_food_preferences': READ, 'preview_recipe_variants': READ}
 TOOLS = {
     'pantry': dict.fromkeys([*PANTRY, 'backup_pantry']),
     'meals': dict.fromkeys(MEALS),

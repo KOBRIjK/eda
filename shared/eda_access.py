@@ -76,6 +76,7 @@ def get_food_preferences() -> dict:
 
 def register_data_tools(mcp):
     from meals import server as meals
+    from meals.variants import preview_recipe_variants
     from pantry import server as pantry
 
     def register(reads, writes):
@@ -89,7 +90,7 @@ def register_data_tools(mcp):
     register((pantry.pantry_status, pantry.list_stock, pantry.stock_history, pantry.calculate_stock_nutrition),
              (pantry.receive_stock, pantry.change_stock, pantry.set_stock_nutrition))
     register((meals.meals_status, meals.get_meal, meals.list_meals, get_food_preferences,
-              meals.get_recipe, meals.list_recipes, meals.preview_recipe),
+              meals.get_recipe, meals.list_recipes, meals.preview_recipe, preview_recipe_variants),
              (meals.save_meals, meals.save_recipe, meals.save_recipe_portion))
 
 
