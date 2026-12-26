@@ -22,7 +22,7 @@ CMD ["python", "/app/pantry/server.py"]
 
 FROM runtime AS tests
 USER root
-RUN pip install --no-cache-dir pytest==8.4.2 pytest-asyncio==1.2.0 respx==0.22.0
+RUN pip install --no-cache-dir pytest==8.4.2 pytest-asyncio==1.2.0 respx==0.22.0 jsonschema==4.26.0
 # CI places non-sensitive probes in captures, packages and tests.
 RUN --mount=type=bind,target=/context,readonly \
     test -f /context/docker/requirements.txt && test -z "$(find /context -name 'eda_exclude_probe.*' -print -quit)"
@@ -32,6 +32,8 @@ COPY yandex-lavka-mcp/tests/*.py /tests/lavka/tests/
 COPY yandex-lavka-mcp/scripts/solve_captcha.py yandex-lavka-mcp/scripts/smoke.py /tests/lavka/scripts/
 COPY tests/test_stack.py tests/test_users.py tests/test_access.py tests/test_personal.py tests/test_lavka_owner.py /tests/
 COPY tests/test_mcp_roles.py tests/test_local_mcp.py /tests/
+COPY contracts/menu/v1/schema.json contracts/menu/v1/examples.json /contracts/menu/v1/
+COPY tests/test_menu_contract.py /tests/
 COPY meals-mcp/test_server.py /tests/meals/test_server.py
 USER app
 CMD ["python", "/tests/test_stack.py"]
