@@ -7,6 +7,10 @@ COPY shared/eda_refresh.py identity/accounts.py identity/admin.py identity/linki
 COPY identity/registration.py ./
 ENV EDA_WEB_DIR=/ui
 USER 1000:1000
+# Check the actual runtime before making test-only shared imports available.
+RUN --mount=type=bind,from=identity_ui,target=/ui/website/frontend/templates/identity,readonly \
+    --mount=type=bind,target=/context,readonly \
+    PYTHONPATH=/app python -P /context/tests/check_packages.py identity
 RUN --mount=type=bind,from=identity_ui,target=/ui/website/frontend/templates/identity,readonly \
     --mount=type=bind,source=shared,target=/shared,readonly \
     --mount=type=bind,source=identity/test_identity.py,target=/app/test_identity.py,readonly \

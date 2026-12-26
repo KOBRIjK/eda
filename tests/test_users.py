@@ -1,5 +1,4 @@
 """Cross-account checks in a disposable schema and a unique NOLOGIN test role."""
-import importlib.util
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -13,15 +12,9 @@ from psycopg.conninfo import make_conninfo
 import pytest
 
 import eda_state
-import migrate_owner as migration
 from eda_users import as_user, bind_user, enable_user_isolation, has_users
-
-
-def service(name):
-    spec = importlib.util.spec_from_file_location(name, f'/app/{name}/server.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+from meals import server as meals
+from pantry import migrate_owner as migration, server as pantry
 
 
 @pytest.fixture
@@ -41,9 +34,10 @@ def database(monkeypatch, tmp_path):
         monkeypatch.setenv('PANTRY_SCHEMA', schema)
         monkeypatch.setenv('MEALS_SCHEMA', schema)
         monkeypatch.setenv('PANTRY_BACKUP_DIR', str(tmp_path))
-        pantry, meals = service('pantry'), service('meals')
-        pantry.initialize()
-        meals.initialize()
+        for service in (pantry, meals):
+            monkeypatch.setattr(service, 'DATABASE_URL', admin)
+            monkeypatch.setattr(service, 'SCHEMA', schema)
+            service.initialize()
         monkeypatch.setattr(migration, 'uuid4', lambda: owner)
         yield SimpleNamespace(p=pantry, m=meals, admin=admin, runtime=runtime, role=role, owner=owner,
                               extra_roles=extra_roles)
@@ -54,6 +48,11 @@ def database(monkeypatch, tmp_path):
                 c.execute(sql.SQL('DROP ROLE {}').format(sql.Identifier(extra)))
             c.execute(sql.SQL('DROP ROLE {}').format(sql.Identifier(role)))
             c.execute(sql.SQL('DROP ROLE IF EXISTS {}').format(sql.Identifier(migration.local_role(owner))))
+
+
+def test_fixture_uses_package_servers(database):
+    assert database.p is pantry
+    assert database.m is meals
 
 
 @pytest.fixture
