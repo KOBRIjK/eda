@@ -5,6 +5,7 @@ import secrets
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from uuid import uuid4
+from zipfile import ZipFile
 
 import psycopg
 import pytest
@@ -136,6 +137,51 @@ def test_failed_write_rolls_back_source_and_rows(snapshot, target):
     with psycopg.connect(target.admin) as c:
         for table in ('sources', 'recipes', 'ingredient_lines'):
             assert not c.execute(sql.SQL('SELECT 1 FROM {}').format(sql.Identifier(table))).fetchone()
+
+
+def test_analysis_requires_matching_import_and_read_only_login(snapshot, target, monkeypatch, tmp_path):
+    args = snapshot.path, target.dsn, target.schema
+    with pytest.raises(job.ImportFailure, match='version_conflict'):
+        job.analyze(*args)
+    assert job.load(*args)['status'] == 'imported'
+    with pytest.raises(PermissionError):
+        job.analyze(snapshot.path, target.admin, target.schema)
+
+    def check(c, schema):
+        assert c.execute('SHOW transaction_read_only').fetchone() == ('on',)
+        corpus.check_login(c, schema)
+
+    monkeypatch.setattr(job, 'check_login', check)
+    first, second = tmp_path / 'one.zip', tmp_path / 'two.zip'
+    report = job.analyze(*args, export=first)
+    assert report == job.analyze(*args, export=second)
+    assert report['samples']['lines']['lines'] == 3 and report['sha256'] == job.SHA256
+    assert first.read_bytes() == second.read_bytes()
+    with ZipFile(first) as export:
+        assert json.loads(export.read('report.json')) == report
+        rows = [json.loads(line) for line in export.read('lines.jsonl').splitlines()]
+        assert [(r['recipe_id'], r['line_no']) for r in rows] == [('z', 1), ('z', 2), ('a', 1)]
+        assert '1.50' in rows[1]['raw'] and rows[1]['section'] == 'для подачи'
+    with pytest.raises(job.ImportFailure, match='export_exists'):
+        job.analyze(*args, export=first)
+    assert first.read_bytes() == second.read_bytes()
+    with psycopg.connect(target.admin) as c:
+        c.execute("UPDATE recipes SET raw=jsonb_set(raw::jsonb, '{baseServings}', '4')::json")
+    with pytest.raises(job.ImportFailure, match='stored_data_mismatch'):
+        job.analyze(*args)
+
+
+def test_analyze_command_never_falls_back_to_import(snapshot, monkeypatch, capsys):
+    def unexpected(*args, **kwargs):
+        pytest.fail('must not import or connect with an unverified input')
+
+    monkeypatch.setattr(job, 'load', unexpected)
+    monkeypatch.setattr(psycopg, 'connect', unexpected)
+    snapshot.path.write_bytes(b'private-value')
+    assert job.main(['analyze']) == 1
+    result = capsys.readouterr()
+    assert not result.err and 'private-value' not in result.out
+    assert json.loads(result.out)['error'] == 'checksum_mismatch'
 
 
 def test_importer_isolated_from_personal_data(db, target, snapshot):

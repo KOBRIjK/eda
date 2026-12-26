@@ -1,4 +1,5 @@
-"""Explicit, offline import of the pinned UniTools World Recipes snapshot."""
+"""Explicit, offline import and read-only analysis of a pinned UniTools snapshot."""
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -81,7 +82,7 @@ def parse(data):
     return doc, recipes
 
 
-def load(path, dsn='', schema=SCHEMA):
+def _read(path):
     # Read once. The bytes checked here are the only bytes sent to PostgreSQL.
     try:
         with path.open('rb') as f:
@@ -89,6 +90,26 @@ def load(path, dsn='', schema=SCHEMA):
     except OSError:
         raise ImportFailure('input_unavailable') from None
     header, recipes = parse(data)
+    return data, header, recipes
+
+
+def _verify(c, key, header, recipes):
+    stored = c.execute("""
+        SELECT revision, source_url, sha256, metadata, line_count FROM sources
+        WHERE source_id=%s AND version=%s
+    """, key).fetchone()
+    if stored != (REVISION, URL, SHA256, header, LINES):
+        raise ImportFailure('version_conflict')
+    rows = c.execute("""
+        SELECT recipe_no, raw FROM recipes WHERE source_id=%s AND version=%s ORDER BY recipe_no
+    """, key).fetchall()
+    if rows != list(enumerate(recipes, 1)):
+        raise ImportFailure('stored_data_mismatch')
+    return rows
+
+
+def load(path, dsn='', schema=SCHEMA):
+    data, header, recipes = _read(path)
     key = SOURCE, VERSION
     with psycopg.connect(dsn) as c:
         check_login(c, schema)
@@ -104,29 +125,57 @@ def load(path, dsn='', schema=SCHEMA):
                 SELECT %s, %s, ordinality, value
                   FROM json_array_elements(%s::json->'recipes') WITH ORDINALITY
             """, (*key, data.decode('utf-8')))
-        else:
-            stored = c.execute("""
-                SELECT revision, source_url, sha256, metadata, line_count FROM sources
-                WHERE source_id=%s AND version=%s
-            """, key).fetchone()
-            if stored != (REVISION, URL, SHA256, header, LINES):
-                raise ImportFailure('version_conflict')
-
-        rows = c.execute("""
-            SELECT recipe_no, raw FROM recipes WHERE source_id=%s AND version=%s ORDER BY recipe_no
-        """, key).fetchall()
+        rows = _verify(c, key, header, recipes)
         lines = c.execute("""
             SELECT count(*) FROM ingredient_lines WHERE source_id=%s AND version=%s
         """, key).fetchone()[0]
-        if rows != list(enumerate(recipes, 1)) or lines != LINES:
+        if lines != LINES:
             raise ImportFailure('stored_data_mismatch')
     return dict(status='imported' if inserted else 'already_imported', recipes=len(rows), lines=lines)
 
 
-def main():
+def analyze(path, dsn='', schema=SCHEMA, export=None):
+    from eda_recipe_lines import analyze_lines, write_archive
+
+    _, header, recipes = _read(path)
+    key = SOURCE, VERSION
+    with psycopg.connect(dsn) as c:
+        c.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+        check_login(c, schema)
+        rows = _verify(c, key, header, recipes)
+        originals = c.execute("""
+            SELECT recipe_no, line_no, raw::text FROM ingredient_lines
+            WHERE source_id=%s AND version=%s ORDER BY recipe_no, line_no
+        """, key).fetchall()
+    if len(originals) != LINES:
+        raise ImportFailure('stored_data_mismatch')
+    source = dict(source_id=SOURCE, version=VERSION, revision=REVISION, sha256=SHA256, source_url=URL,
+                  attribution=header['attribution'], license=header['license'], license_url=header['licenseUrl'])
+    try:
+        report, samples = analyze_lines(source, rows, originals)
+    except ValueError:
+        raise ImportFailure('stored_data_mismatch') from None
+    if export is not None:
+        try:
+            write_archive(export, report, samples)
+        except FileExistsError:
+            raise ImportFailure('export_exists') from None
+        except OSError:
+            raise ImportFailure('export_unavailable') from None
+    return report
+
+
+def main(argv=()):
+    cli = argparse.ArgumentParser()
+    commands = cli.add_subparsers(dest='command')
+    commands.add_parser('analyze').add_argument('--export', type=Path)
+    args = cli.parse_args(argv)
     report = dict(source=SOURCE, version=VERSION, status='failed')
     try:
-        report.update(load(INPUT))
+        if args.command == 'analyze':
+            report = analyze(INPUT, export=args.export)
+        else:
+            report.update(load(INPUT))
     except ImportFailure as error:
         report.update(error.report)
     except (psycopg.Error, PermissionError):
@@ -136,4 +185,4 @@ def main():
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    raise SystemExit(main(None))
