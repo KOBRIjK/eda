@@ -5,6 +5,7 @@ import json
 import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -666,7 +667,8 @@ def test_authenticated_pantry_and_meals(access, monkeypatch):
         assert {t['name'] for t in tools} == {
             'account_status', 'pantry_status', 'list_stock', 'stock_history', 'receive_stock',
             'calculate_stock_nutrition', 'set_stock_nutrition', 'change_stock',
-            'meals_status', 'get_meal', 'list_meals', 'save_meals', 'get_food_preferences'}
+            'meals_status', 'get_meal', 'list_meals', 'save_meals', 'get_food_preferences',
+            'get_recipe', 'list_recipes', 'save_recipe', 'preview_recipe', 'save_recipe_portion'}
         assert all('user_id' not in t['inputSchema']['properties'] for t in tools)
         tool = next(t for t in tools if t['name'] == 'get_food_preferences')
         assert tool['annotations']['readOnlyHint'] and not tool['inputSchema']['properties']
@@ -693,6 +695,22 @@ def test_authenticated_pantry_and_meals(access, monkeypatch):
         assert (await call(owner, 'list_stock'))['items'] == local
         assert (await call(a, 'pantry_status'))['stock_batches'] == 0
         assert (await call(b, 'meals_status'))['count'] == 0
+
+        template = json.loads(Path('/contracts/menu/v1/recipes.json').read_text(encoding='utf-8'))['omelet']
+        created = await call(a, 'save_recipe', template=template, operation_key='template')
+        rid = created['id']
+        assert (await call(a, 'get_recipe', recipe_id=rid))['template'] == template
+        assert (await call(b, 'list_recipes'))['total'] == 0
+        await call(b, 'get_recipe', fail=True, recipe_id=rid)
+        params = dict(recipe_id=rid, expected_revision=1)
+        await call(b, 'save_recipe', fail=True, **params, template=template, operation_key='edit-template')
+        await call(b, 'save_recipe_portion', fail=True, **params, operation_key='serving')
+        preview = await call(a, 'preview_recipe', **params)
+        assert (await call(a, 'meals_status'))['count'] == 0
+        serving = await call(a, 'save_recipe_portion', **params, operation_key='serving')
+        assert serving['items'][0]['nutrition'] == preview['nutrition']
+        assert (await call(a, 'list_stock'))['count'] == 0
+        assert (await call(b, 'save_recipe', template=template, operation_key='template'))['id'] != rid
 
         async def seed(headers, label):
             items = [{'name': label, 'unit': 'g', 'quantity': '100'}]

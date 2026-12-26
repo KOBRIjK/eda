@@ -18,7 +18,11 @@ def counts(cur):
 
 def migrate_owner(c) -> bool:
     """Return False on an already verified migration. Never merge existing profiles."""
+    from meals import recipes
+
     with c.transaction(), c.cursor(row_factory=tuple_row) as cur:
+        if not cur.execute("SELECT to_regclass(format('%I.recipe_templates', current_schema()))").fetchone()[0]:
+            recipes.prepare_schema(c)
         lock_storage(cur)
         schema = cur.execute('SELECT current_schema()').fetchone()[0]
         if cur.execute("""

@@ -94,7 +94,9 @@ def register_data_tools(mcp):
     # Separate capacity for each store. Keep administrative tools local.
     register((pantry.pantry_status, pantry.list_stock, pantry.stock_history, pantry.calculate_stock_nutrition),
              (pantry.receive_stock, pantry.change_stock, pantry.set_stock_nutrition))
-    register((meals.meals_status, meals.get_meal, meals.list_meals, get_food_preferences), (meals.save_meals,))
+    register((meals.meals_status, meals.get_meal, meals.list_meals, get_food_preferences,
+              meals.get_recipe, meals.list_recipes, meals.preview_recipe),
+             (meals.save_meals, meals.save_recipe, meals.save_recipe_portion))
 
 
 def create_mcp(settings, resolve=None, *, data_dsn=None, connect_path=None):

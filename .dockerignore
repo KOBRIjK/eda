@@ -3,6 +3,7 @@
 **
 !contracts/menu/v1/schema.json
 !contracts/menu/v1/examples.json
+!contracts/menu/v1/recipes.json
 !docker/requirements.txt
 !fatsecret-connector/README.md
 !fatsecret-connector/pyproject.toml
@@ -35,6 +36,7 @@
 !identity/test_identity.py
 !meals-mcp/backfill.py
 !meals-mcp/nutrition.py
+!meals-mcp/recipes.py
 !meals-mcp/server.py
 !meals-mcp/test_server.py
 !pantry-mcp/migrate.py
@@ -62,6 +64,7 @@
 !tests/test_lavka_owner.py
 !tests/test_local_mcp.py
 !tests/test_menu_contract.py
+!tests/test_recipes.py
 !tests/test_mcp_roles.py
 !tests/test_unitools.py
 !tests/test_personal.py
