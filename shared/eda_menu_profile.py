@@ -3,7 +3,8 @@ from collections import defaultdict
 
 import psycopg
 
-from eda_menu_preferences import Food, Goals, Profile, check_menu
+from eda_menu_preferences import Food, Profile, check_menu
+from eda_nutrition_goals import read_portion
 from eda_products import diet_catalog_available, diet_choices, diet_lists
 from eda_users import bind_user, storage_connection
 
@@ -60,7 +61,11 @@ def _current_profile(c, ids, for_mcp, read_goals):
                     row_security_active(to_regclass(format('%I.culinary_decisions', current_schema())))) AS ready
             """).fetchone()['ready']:
         return None
-    goals = read_goals(c) if read_goals else Goals()
+    try:
+        goals = (read_goals or read_portion)(c)
+    except (ValueError, PermissionError):
+        # Never propose an unconstrained portion when saved limits cannot be verified.
+        return None
     return Profile(lists, diet_choices(c), _foods(c, ids), goals)
 
 
@@ -106,7 +111,7 @@ def _optimize(check, catalog, request, compositions, *, read_goals=None, name=No
     bounds = {key: (low.get(key), high.get(key)) for key in low.keys() | high.keys()}
     prepared = dict(request, targets=goals['targets'])
     result = optimize_meal(prepared, catalog, name=name, ratios=ratios, scale_recipe=scale_recipe,
-                           bounds=bounds, tolerances=tolerances)
+                           bounds=bounds, tolerances={**goals['tolerances'], **(tolerances or {})})
 
     after = check(catalog, request, compositions, read_goals=read_goals, dish=result.response.get('dish'))
     if after['status'] != 'ok':

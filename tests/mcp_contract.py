@@ -22,6 +22,7 @@ MEALS = {
     'meals_status': READ, 'get_meal': READ, 'list_meals': READ, 'save_meals': EDIT,
     'get_recipe': READ, 'list_recipes': READ, 'preview_recipe': READ,
     'save_recipe': EDIT, 'save_recipe_portion': EDIT,
+    'get_nutrition_goals': READ, 'set_nutrition_goals': EDIT,
 }
 FATSECRET = {
     'search_foods': EXTERNAL_READ, 'get_food': EXTERNAL_READ, 'get_diary': EXTERNAL_READ,

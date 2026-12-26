@@ -10,13 +10,13 @@ from eda_menu_preferences import rank_candidates
 from eda_menu_profile import check_account_menu, optimize_account_menu
 
 decisions = {
-    key: check_account_menu(catalog, request, compositions, read_goals=read_goals)
+    key: check_account_menu(catalog, request, compositions)
     for key, request in requests.items()
 }
 ranking = rank_candidates(decisions)
 for key in ranking['candidates']:
     request = requests[key]
-    result = optimize_account_menu(catalog, request, compositions, read_goals=read_goals)
+    result = optimize_account_menu(catalog, request, compositions)
     if result.response['status'] == 'ok':
         break
 ```
@@ -67,13 +67,19 @@ compositions = {
 
 ## Цели и результат
 
-Серверная функция `read_goals(c)` может вернуть `Goals(targets, minimum, maximum)`
-для одной порции из текущего профиля. Все три словаря используют ключи КБЖУ
-и десятичные строки A1. Пропущенный показатель остаётся неизвестным. Хранение
-целей относится к отдельной задаче №14. Без функции чтения доступны разовые цели.
-При подготовке запроса явные `targets` замещают только указанные пожелания.
-Для внешнего сообщения A1 заполните все четыре показателя. Обязательные границы
-сохраняются, из двух максимумов калорий применяется меньший. Входы не меняются.
+По умолчанию [сервер читает](../../../shared/eda_nutrition_goals.py) `portion` из настроек
+активного профиля в том же снимке, что и списки. Поля `targets`, `minimum`,
+`maximum` и `tolerances` в `Goals` используют ключи КБЖУ и десятичные строки A1.
+`revision` позволяет заметить изменение профиля даже при совпадении разовых целей.
+Параметр `read_goals(c)` остаётся только для доверенного серверного источника.
+
+При подготовке запроса явные `targets` замещают только указанные пожелания,
+а `tolerances` при вызове оптимизатора — только переданные допуски. Из двух
+максимумов калорий применяется меньший. Дневные цели не становятся целями порции.
+Пропущенные показатели остаются неизвестными. Для внешнего сообщения A1 нужны
+все четыре показателя. Если их недостаточно, результат расчёта — `missing_data`.
+Разовый расчёт не изменяет настройки. Формат записи и примеры приведены в
+[описании целей профиля](../../../README.md#цели-кбжу-и-настройки-планирования).
 
 - `ok` допускает вариант к следующему шагу. `favorites` содержит уникальные совпадения.
   `rank_candidates` сортирует допущенные варианты по их числу, сохраняя порядок при равенстве.

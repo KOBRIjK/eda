@@ -58,6 +58,7 @@
 !shared/eda_menu_preferences.py
 !shared/eda_menu_profile.py
 !shared/eda_mcp_roles.py
+!shared/eda_nutrition_goals.py
 !shared/eda_recipe_lines.py
 !shared/eda_recipes.py
 !shared/eda_shopping.py
@@ -84,6 +85,7 @@
 !tests/test_menu_contract.py
 !tests/test_menu_preferences.py
 !tests/test_mcp_roles.py
+!tests/test_nutrition_goals.py
 !tests/test_recipes.py
 !tests/test_shopping.py
 !tests/test_unitools.py

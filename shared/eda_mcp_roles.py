@@ -125,6 +125,7 @@ def upgrade_profiles(cur):
 
 def setup(c, passwords):
     """Create missing tables and logins in the administrator's transaction, never at MCP login."""
+    import eda_nutrition_goals
     from meals import recipes, server as meals
     from pantry import server as pantry
 
@@ -143,13 +144,14 @@ def setup(c, passwords):
         if profiles:
             local_owner(c, allow_invited=True)
             recipes.prepare_schema(c)
+            eda_nutrition_goals.prepare_schema(c)
         else:
             pantry.prepare_schema(c)
             meals.prepare_schema(c)
         c.execute(sql.SQL("""
             GRANT USAGE ON SCHEMA {s} TO {roles};
             REVOKE ALL ON {s}.stock, {s}.operations, {s}.events, {s}.meals,
-                {s}.meal_ingredients, {s}.meal_operations, {s}.recipe_templates,
+                {s}.meal_ingredients, {s}.meal_operations, {s}.recipe_templates, {s}.nutrition_goals,
                 {s}.connector_state FROM PUBLIC, {roles};
             GRANT SELECT, INSERT ON {s}.stock, {s}.operations, {s}.events TO {pantry};
             GRANT UPDATE (quantity, nutrition, revision, updated_at) ON {s}.stock TO {pantry};
@@ -158,6 +160,7 @@ def setup(c, passwords):
             GRANT SELECT (id, name, unit, nutrition) ON {s}.stock TO {meals};
             GRANT SELECT, INSERT ON {s}.meals, {s}.meal_ingredients, {s}.meal_operations TO {meals};
             GRANT SELECT, INSERT, UPDATE (template, revision, updated_at) ON {s}.recipe_templates TO {meals};
+            GRANT SELECT, INSERT (settings), UPDATE (settings, revision, updated_at) ON {s}.nutrition_goals TO {meals};
             GRANT UPDATE (name, grams, date, meal, note, status, recipe, nutrition, revision, updated_at)
                 ON {s}.meals TO {meals};
             GRANT DELETE, UPDATE (nutrition) ON {s}.meal_ingredients TO {meals};

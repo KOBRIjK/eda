@@ -39,9 +39,11 @@ class Goals:
     targets: dict[str, str] = field(default_factory=dict)
     minimum: dict[str, str] = field(default_factory=dict)
     maximum: dict[str, str] = field(default_factory=dict)
+    tolerances: dict[str, str] = field(default_factory=dict)
+    revision: int = 0
 
     def __post_init__(self):
-        for values in (self.targets, self.minimum, self.maximum):
+        for values in (self.targets, self.minimum, self.maximum, self.tolerances):
             for key, value in values.items():
                 if key not in NUTRIENTS:
                     raise ValueError('Неизвестный показатель КБЖУ.')
@@ -53,7 +55,7 @@ class Goals:
         limit = request.get('max_calories_kcal')
         if limit is not None:
             maximum['calories_kcal'] = min(limit, maximum.get('calories_kcal', limit), key=_amount)
-        return Goals(targets, self.minimum.copy(), maximum)
+        return Goals(targets, self.minimum.copy(), maximum, self.tolerances.copy(), self.revision)
 
 
 @dataclass(frozen=True)
