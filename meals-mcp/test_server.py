@@ -1,11 +1,14 @@
 """All writes are confined to a unique temporary PostgreSQL schema."""
+import hashlib
 import importlib.util
+import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import psycopg
 from psycopg import sql
+from psycopg.types.json import Jsonb
 import pytest
 
 
@@ -98,46 +101,85 @@ def test_database_errors_redacted(service):
         service.DATABASE_URL = os.environ['EDA_DATABASE_URL']
 
 
+def insert_legacy_operation(c, payload, item):
+    # Old clients did not send today's optional fields. Keep this independent of Meal.payload().
+    fingerprint = hashlib.sha256(json.dumps([payload], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    result = dict(operation_key='legacy', already_applied=False, items=[item])
+    c.execute("INSERT INTO meal_operations(key,fingerprint,result) VALUES ('legacy',%s,%s)",
+              (fingerprint, Jsonb(result)))
+    return result
+
+
 def test_upgrade_preserves_old_meal_and_operation(service):
     s = service
+    fields = dict(name='Суп', grams='350', date=None, meal='', note='Варить 15 минут.',
+                  ingredients=[dict(name='Рис', grams='25', note='')])
+    original = s.Meal(name='Суп', grams='350', note='Варить 15 минут.',
+                      ingredients=[s.Ingredient(name='Рис', grams='25')])
     with s.connect(True) as c:
         c.execute('ALTER TABLE meals DROP COLUMN status, DROP COLUMN recipe, DROP COLUMN nutrition')
         c.execute('ALTER TABLE meal_ingredients DROP COLUMN nutrition')
-    original = s.Meal(name='Суп', grams='350', note='Варить 15 минут.',
-                      ingredients=[s.Ingredient(name='Рис', grams='25')])
-
-    def legacy_insert(c):
-        c.execute("INSERT INTO meals(id,name,grams,meal,note) VALUES ('old','Суп',350,'',%s)", (original.note,))
+        stamp = c.execute("""INSERT INTO meals(id,name,grams,meal,note)
+                             VALUES ('old','Суп',350,'',%s) RETURNING updated_at""", (fields['note'],)).fetchone()
         c.execute("INSERT INTO meal_ingredients(meal_id,position,name,grams,note) VALUES ('old',0,'Рис',25,'')")
-        return {'items': [s.read_meal(c, 'old')]}
-
-    payload = original.payload()
-    payload['ingredients'][0].pop('nutrition')
-    payload['ingredients'][0].pop('product_id')
-    old = s.transaction([payload], 'legacy', legacy_insert)['items'][0]
-    assert 'status' not in old
+        old = dict(fields, id='old', revision=1, updated_at=stamp['updated_at'].isoformat())
+        result = insert_legacy_operation(c, dict(fields, meal_id=None, expected_revision=None), old)
+    assert s.get_meal('old') == old
+    assert s.save_meals([original], 'legacy') == dict(result, already_applied=True)
     with pytest.raises(ValueError, match='схему'):
         s.save_meals([original], 'before-upgrade')
     s.initialize()
     s.initialize()
     assert s.get_meal(old['id']) == dict(old, status='planned', recipe='', nutrition=None)
-    replay = s.save_meals([original], 'legacy')
-    assert replay['already_applied'] and replay['items'] == [old]
+    assert s.save_meals([original], 'legacy') == dict(result, already_applied=True)
+    with pytest.raises(ValueError, match='operation_key'):
+        s.save_meals([original.model_copy(update={'status': 'planned'})], 'legacy')
     with pytest.raises(ValueError, match='КБЖУ'):
         s.save_meals([original], 'after-upgrade')
     edited = s.update_meal_card('old', 1, s.MealDetails(status='cooked', recipe='Варить'), 'cook')['items'][0]
     assert edited['nutrition'] is None and edited['status'] == 'cooked' and edited['recipe'] == 'Варить'
+    assert s.save_meals([original], 'legacy') == dict(result, already_applied=True)
+    assert s.get_meal('old') == edited
+    with s.connect() as c:
+        rows = c.execute('SELECT key,result FROM meal_operations').fetchall()
+        assert {r['key']: r['result'] for r in rows} == {
+            'legacy': result, 'cook': dict(operation_key='cook', already_applied=False, items=[edited])}
 
 
 def test_partial_legacy_total_replays_without_allowing_new_writes(service):
     s = service
     meal = s.Meal(name='A', nutrition=dict(calories_kcal='125'))
-    legacy = dict(id='old', name='A', nutrition=meal.payload()['nutrition'])
-    s.transaction([meal.payload()], 'legacy', lambda c: {'items': [legacy]})
-    replay = s.save_meals([meal], 'legacy')
-    assert replay['already_applied'] and replay['items'] == [legacy]
+    nutrition = dict(calories_kcal='125', protein_g=None, fat_g=None, carbs_g=None, source='')
+    fields = dict(name='A', grams=None, date=None, meal='', note='', ingredients=[], nutrition=nutrition)
+    with s.connect(True) as c:
+        stamp = c.execute("""INSERT INTO meals(id,name,meal,note,nutrition)
+                             VALUES ('old','A','','',%s) RETURNING updated_at""", (Jsonb(nutrition),)).fetchone()
+        old = dict(fields, id='old', status='planned', recipe='', revision=1, updated_at=stamp['updated_at'].isoformat())
+        result = insert_legacy_operation(c, dict(fields, meal_id=None, expected_revision=None), old)
+    assert s.save_meals([meal], 'legacy') == dict(result, already_applied=True)
+    with pytest.raises(ValueError, match='operation_key'):
+        s.save_meals([s.Meal(name='A', nutrition={'calories_kcal': '126'})], 'legacy')
     with pytest.raises(ValueError, match='КБЖУ'):
         s.save_meals([meal], 'new')
+    assert s.list_meals() == {'items': [old], 'total': 1}
+    with s.connect() as c:
+        assert c.execute('SELECT key,result FROM meal_operations').fetchall() == [{'key': 'legacy', 'result': result}]
+
+
+def test_manual_portion_without_pantry_or_catalog(service):
+    s = service
+    with s.connect() as c:
+        assert c.execute("SELECT to_regclass('stock') AS stock, to_regclass('products') AS products").fetchone() == {
+            'stock': None, 'products': None}
+    fields = dict(name='Каша', ingredients=[dict(name='Рис', grams='30')])
+    with pytest.raises(ValueError, match='КБЖУ'):
+        s.save_meals([s.Meal(**fields)], 'portion')
+    saved = s.save_meals([s.Meal(**fields, nutrition=LABEL)], 'portion')
+    assert saved['already_applied'] is False
+    card, = saved['items']
+    assert card['ingredients'] == [dict(name='Рис', grams='30', note='')]
+    assert card['nutrition'] == LABEL
+    assert s.get_meal(card['id']) == card
 
 
 def test_meal_card_edits_and_replay(service):

@@ -60,6 +60,13 @@ def test_logins_are_restricted_before_application_code(database):
             for other in SERVICES:
                 if service != other:
                     denied(c, sql.SQL('SET ROLE {}').format(sql.Identifier(roles[other])))
+            for table, owner in [('operations', 'pantry'), ('events', 'pantry'), ('meal_operations', 'meals')]:
+                grants = c.execute("""SELECT has_table_privilege(%s, 'SELECT'), has_table_privilege(%s, 'INSERT'),
+                                             has_any_column_privilege(%s, 'UPDATE'), has_table_privilege(%s, 'DELETE')
+                                      """, (table,) * 4).fetchone()
+                assert grants == (service == owner, service == owner,
+                                  service == 'pantry' and table == 'operations', False), (service, table)
+            denied(c, 'UPDATE operations SET fingerprint=fingerprint')
             if service != 'pantry':
                 denied(c, 'SELECT quantity FROM stock')
                 denied(c, 'UPDATE stock SET quantity=NULL')

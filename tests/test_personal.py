@@ -12,11 +12,12 @@ import pytest
 import requests
 from psycopg.types.json import Jsonb
 
-from eda_access import create_mcp
+from eda_access import METADATA, create_mcp
 from eda_fatsecret_setup import enable_fatsecret
 from eda_invites import enable_data
 from eda_state import fatsecret_profile, load_state, save_fatsecret_token, save_state
 from eda_users import as_user
+from mcp_contract import assert_tools, text_result
 from test_access import CONFIG, MAIL, RESOURCE, access, database, offline_signer
 
 ORIGIN = RESOURCE.removesuffix('/mcp')
@@ -58,7 +59,7 @@ async def call(client, headers, name, fail=False, **args):
     result = response.json()['result']
     assert result['isError'] is fail, name
     if not fail:
-        return json.loads(result['content'][0]['text'])
+        return text_result(result)
 
 
 def exercise(d, test):
@@ -129,21 +130,17 @@ def test_catalog_choices_require_sharing_and_follow_current_names(personal):
     exercise(d, check)
 
 
-def test_lavka_is_local_only(personal):
-    from yandex_lavka_mcp.server import mcp as lavka
-
+def test_personal_tool_contract_excludes_lavka(personal):
     d = personal
 
     async def check(client):
-        local_tools = {tool.name for tool in await lavka.list_tools()}
-        assert {'lavka_status', 'view_cart', 'add_to_cart'} <= local_tools
-        for headers in (d.friend, d.local, d.sign(scope=SCOPES + ' eda:lavka')):
+        assert (await client.get(METADATA)).json()['scopes_supported'] == ['eda:access', 'eda:data', 'eda:fatsecret']
+        # Discovery stays the same when the caller lacks the optional FatSecret scope.
+        for headers in (d.friend, d.local, d.sign(scope='eda:access eda:data'), d.sign(scope=SCOPES + ' eda:lavka')):
             result = await client.post('/mcp', headers=headers, json={
                 'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
             assert result.status_code == 200
-            names = {tool['name'] for tool in result.json()['result']['tools']}
-            assert {'pantry_status', 'meals_status', 'fatsecret_status'} <= names
-            assert names.isdisjoint(local_tools)
+            assert_tools('personal', result.json()['result']['tools'])
             await call(client, headers, 'lavka_status', fail=True)
             assert (await client.get('/lavka/mcp', headers=headers)).status_code == 404
 
@@ -166,13 +163,16 @@ def test_personal_mcp(personal):
     async def check(client):
         old = d.sign(scope='eda:access eda:data')
         assert (await call(client, old, 'pantry_status'))['stock_batches'] == 0
-        assert not (await call(client, old, 'fatsecret_status'))['authorized']
+        assert await call(client, old, 'fatsecret_status') == {'authorized': False, 'required_scope': 'eda:fatsecret'}
         with patch('requests.sessions.Session.send') as send:
             await call(client, old, 'get_diary', fail=True, date='2026-12-01')
+            limited = d.sign(scope='eda:access eda:data', email=OWNER, sub='owner')
+            await call(client, limited, 'update_weight', fail=True, date='2026-12-01', current_weight_kg=72)
             await call(client, d.friend, 'get_diary', fail=True, date='2026-12-01')
             send.assert_not_called()
-        assert (await call(client, d.friend, 'fatsecret_status'))['connect_url'] == ORIGIN + '/test/connect'
-        assert (await call(client, d.local, 'fatsecret_status'))['connected']
+        assert await call(client, d.friend, 'fatsecret_status') == {
+            'authorized': True, 'connected': False, 'connect_url': ORIGIN + '/test/connect'}
+        assert await call(client, d.local, 'fatsecret_status') == {'authorized': True, 'connected': True}
         with psycopg.connect(d.admin) as c:
             uid = c.execute('SELECT id FROM users WHERE email=%s', (MAIL,)).fetchone()[0]
             c.execute('INSERT INTO connector_state(user_id,key,value) VALUES (%s,%s,%s)',
