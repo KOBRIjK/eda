@@ -1,0 +1,562 @@
+{
+  "pantry_status": {"properties": {}, "title": "pantry_statusArguments", "type": "object"},
+  "list_stock": {
+    "properties": {
+      "query": {"default": "", "title": "Query", "type": "string"},
+      "include_empty": {"default": false, "title": "Include Empty", "type": "boolean"}
+    },
+    "title": "list_stockArguments",
+    "type": "object"
+  },
+  "receive_stock": {
+    "$defs": {
+      "Nutrition": {
+        "properties": {
+          "basis_quantity": {
+            "description": "Положительная база КБЖУ, например 100 для этикетки на 100 г",
+            "title": "Basis Quantity",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [{"enum": ["g", "ml", "pcs", "pack"], "type": "string"}, {"type": "null"}],
+            "default": null,
+            "description": "Единица базы КБЖУ. По умолчанию единица партии. Для 100 г укажите g.",
+            "title": "Unit"
+          },
+          "estimated": {
+            "default": false,
+            "description": "Справочная оценка",
+            "title": "Estimated",
+            "type": "boolean"
+          },
+          "calories_kcal": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Calories Kcal"},
+          "protein_g": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Protein G"},
+          "fat_g": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Fat G"},
+          "carbs_g": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Carbs G"},
+          "source": {
+            "description": "Источник: этикетка, FatSecret или расчёт рецепта с известным выходом",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": ["basis_quantity", "source"],
+        "title": "Nutrition",
+        "type": "object"
+      },
+      "StockInput": {
+        "properties": {
+          "name": {"maxLength": 200, "minLength": 1, "title": "Name", "type": "string"},
+          "product_id": {
+            "anyOf": [{"type": "string"}, {"type": "null"}],
+            "default": null,
+            "description": "Проверить ID по справочнику профиля. При пропуске определяется по названию",
+            "title": "Product Id"
+          },
+          "quantity": {
+            "anyOf": [{"type": "string"}, {"type": "null"}],
+            "default": null,
+            "description": "Число строкой, например 150.5; null = остаток неизвестен",
+            "title": "Quantity"
+          },
+          "unit": {"enum": ["g", "ml", "pcs", "pack"], "title": "Unit", "type": "string"},
+          "location": {"default": "не уточнено", "maxLength": 200, "title": "Location", "type": "string"},
+          "expires_on": {
+            "anyOf": [{"type": "string"}, {"type": "null"}],
+            "default": null,
+            "description": "YYYY-MM-DD, только если известен",
+            "title": "Expires On"
+          },
+          "note": {"default": "", "maxLength": 2000, "title": "Note", "type": "string"},
+          "external_ids": {
+            "additionalProperties": {"type": "string"},
+            "description": "Например lavka_product_id, fatsecret_food_id",
+            "title": "External Ids",
+            "type": "object"
+          },
+          "nutrition": {"anyOf": [{"$ref": "#/$defs/Nutrition"}, {"type": "null"}], "default": null}
+        },
+        "required": ["name", "unit"],
+        "title": "StockInput",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "items": {"items": {"$ref": "#/$defs/StockInput"}, "title": "Items", "type": "array"},
+      "operation_key": {"title": "Operation Key", "type": "string"},
+      "reason": {"title": "Reason", "type": "string"}
+    },
+    "required": ["items", "operation_key", "reason"],
+    "title": "receive_stockArguments",
+    "type": "object"
+  },
+  "set_stock_nutrition": {
+    "$defs": {
+      "Nutrition": {
+        "properties": {
+          "basis_quantity": {
+            "description": "Положительная база КБЖУ, например 100 для этикетки на 100 г",
+            "title": "Basis Quantity",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [{"enum": ["g", "ml", "pcs", "pack"], "type": "string"}, {"type": "null"}],
+            "default": null,
+            "description": "Единица базы КБЖУ. По умолчанию единица партии. Для 100 г укажите g.",
+            "title": "Unit"
+          },
+          "estimated": {
+            "default": false,
+            "description": "Справочная оценка",
+            "title": "Estimated",
+            "type": "boolean"
+          },
+          "calories_kcal": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Calories Kcal"},
+          "protein_g": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Protein G"},
+          "fat_g": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Fat G"},
+          "carbs_g": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Carbs G"},
+          "source": {
+            "description": "Источник: этикетка, FatSecret или расчёт рецепта с известным выходом",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": ["basis_quantity", "source"],
+        "title": "Nutrition",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "stock_id": {"title": "Stock Id", "type": "string"},
+      "nutrition": {"anyOf": [{"$ref": "#/$defs/Nutrition"}, {"type": "null"}]},
+      "expected_revision": {"title": "Expected Revision", "type": "integer"},
+      "operation_key": {"title": "Operation Key", "type": "string"},
+      "reason": {"title": "Reason", "type": "string"}
+    },
+    "required": ["stock_id", "nutrition", "expected_revision", "operation_key", "reason"],
+    "title": "set_stock_nutritionArguments",
+    "type": "object"
+  },
+  "calculate_stock_nutrition": {
+    "properties": {
+      "stock_id": {"title": "Stock Id", "type": "string"},
+      "quantity": {"title": "Quantity", "type": "string"}
+    },
+    "required": ["stock_id", "quantity"],
+    "title": "calculate_stock_nutritionArguments",
+    "type": "object"
+  },
+  "change_stock": {
+    "$defs": {
+      "StockChange": {
+        "properties": {
+          "stock_id": {"title": "Stock Id", "type": "string"},
+          "action": {"enum": ["add", "consume", "discard", "set"], "title": "Action", "type": "string"},
+          "quantity": {
+            "description": "В единицах выбранной партии; set задаёт абсолютный остаток",
+            "title": "Quantity",
+            "type": "string"
+          },
+          "expected_revision": {
+            "anyOf": [{"type": "integer"}, {"type": "null"}],
+            "default": null,
+            "description": "Обязательно для set; получить через list_stock",
+            "title": "Expected Revision"
+          }
+        },
+        "required": ["stock_id", "action", "quantity"],
+        "title": "StockChange",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "changes": {"items": {"$ref": "#/$defs/StockChange"}, "title": "Changes", "type": "array"},
+      "operation_key": {"title": "Operation Key", "type": "string"},
+      "reason": {"title": "Reason", "type": "string"}
+    },
+    "required": ["changes", "operation_key", "reason"],
+    "title": "change_stockArguments",
+    "type": "object"
+  },
+  "stock_history": {
+    "properties": {
+      "stock_id": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Stock Id"},
+      "limit": {"default": 50, "title": "Limit", "type": "integer"},
+      "before_event_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "default": null, "title": "Before Event Id"}
+    },
+    "title": "stock_historyArguments",
+    "type": "object"
+  },
+  "backup_pantry": {"properties": {}, "title": "backup_pantryArguments", "type": "object"},
+  "meals_status": {"properties": {}, "title": "meals_statusArguments", "type": "object"},
+  "get_meal": {
+    "properties": {"meal_id": {"title": "Meal Id", "type": "string"}},
+    "required": ["meal_id"],
+    "title": "get_mealArguments",
+    "type": "object"
+  },
+  "list_meals": {
+    "properties": {
+      "query": {"default": "", "title": "Query", "type": "string"},
+      "date_filter": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Date Filter"},
+      "limit": {"default": 100, "title": "Limit", "type": "integer"},
+      "offset": {"default": 0, "title": "Offset", "type": "integer"}
+    },
+    "title": "list_mealsArguments",
+    "type": "object"
+  },
+  "save_meals": {
+    "$defs": {
+      "Ingredient": {
+        "properties": {
+          "name": {"maxLength": 200, "minLength": 1, "title": "Name", "type": "string"},
+          "product_id": {
+            "anyOf": [{"type": "string"}, {"type": "null"}],
+            "default": null,
+            "description": "Проверить ID по справочнику профиля. При пропуске определяется по названию",
+            "title": "Product Id"
+          },
+          "grams": {
+            "anyOf": [{"type": "string"}, {"type": "null"}],
+            "default": null,
+            "description": "Граммы числом строкой; null если неизвестны",
+            "title": "Grams"
+          },
+          "note": {
+            "default": "",
+            "description": "Например: сырой или готовый продукт",
+            "maxLength": 1000,
+            "title": "Note",
+            "type": "string"
+          },
+          "nutrition": {
+            "anyOf": [{"$ref": "#/$defs/Label"}, {"$ref": "#/$defs/Unmeasured"}, {"type": "null"}],
+            "default": null,
+            "description": "КБЖУ ингредиента на указанную базу",
+            "title": "Nutrition"
+          }
+        },
+        "required": ["name"],
+        "title": "Ingredient",
+        "type": "object"
+      },
+      "Label": {
+        "additionalProperties": false,
+        "description": "The basis and the amount used must be in the same unit.",
+        "properties": {
+          "calories_kcal": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Calories Kcal"},
+          "protein_g": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Protein G"},
+          "fat_g": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Fat G"},
+          "carbs_g": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Carbs G"},
+          "source": {
+            "description": "Этикетка или справочник",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Source",
+            "type": "string"
+          },
+          "basis_quantity": {
+            "default": "100",
+            "description": "На сколько единиц даны КБЖУ",
+            "title": "Basis Quantity",
+            "type": "string"
+          },
+          "unit": {"default": "g", "enum": ["g", "ml", "pcs"], "title": "Unit", "type": "string"},
+          "quantity": {
+            "anyOf": [{"type": "string"}, {"type": "null"}],
+            "default": null,
+            "description": "Только для мл и штук. Для граммов используй grams",
+            "title": "Quantity"
+          },
+          "estimated": {"default": false, "title": "Estimated", "type": "boolean"}
+        },
+        "required": ["source"],
+        "title": "Label",
+        "type": "object"
+      },
+      "Meal": {
+        "properties": {
+          "status": {
+            "anyOf": [{"enum": ["planned", "cooked", "eaten"], "type": "string"}, {"type": "null"}],
+            "default": null,
+            "description": "В плане, приготовлено или съедено. По умолчанию статус сохраняется",
+            "title": "Status"
+          },
+          "recipe": {
+            "anyOf": [{"maxLength": 8000, "type": "string"}, {"type": "null"}],
+            "default": null,
+            "description": "Приготовление по шагам",
+            "title": "Recipe"
+          },
+          "nutrition": {
+            "anyOf": [{"$ref": "#/$defs/MealNutrition"}, {"type": "null"}],
+            "default": null,
+            "description": "Все четыре КБЖУ на порцию. Обязательны, если их нельзя рассчитать по составу"
+          },
+          "name": {"maxLength": 200, "minLength": 1, "title": "Name", "type": "string"},
+          "grams": {
+            "anyOf": [{"type": "string"}, {"type": "null"}],
+            "default": null,
+            "description": "Масса порции блюда в граммах; null если неизвестна",
+            "title": "Grams"
+          },
+          "ingredients": {
+            "items": {"$ref": "#/$defs/Ingredient"},
+            "maxItems": 200,
+            "title": "Ingredients",
+            "type": "array"
+          },
+          "date": {
+            "anyOf": [{"type": "string"}, {"type": "null"}],
+            "default": null,
+            "description": "YYYY-MM-DD, если блюдо относится к конкретному дню",
+            "title": "Date"
+          },
+          "meal": {
+            "default": "",
+            "description": "Завтрак, обед, ужин или другое",
+            "maxLength": 100,
+            "title": "Meal",
+            "type": "string"
+          },
+          "note": {"default": "", "maxLength": 4000, "title": "Note", "type": "string"},
+          "meal_id": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Meal Id"},
+          "expected_revision": {
+            "anyOf": [{"minimum": 1, "type": "integer"}, {"type": "null"}],
+            "default": null,
+            "title": "Expected Revision"
+          }
+        },
+        "required": ["name"],
+        "title": "Meal",
+        "type": "object"
+      },
+      "MealNutrition": {
+        "properties": {
+          "calories_kcal": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Calories Kcal"},
+          "protein_g": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Protein G"},
+          "fat_g": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Fat G"},
+          "carbs_g": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Carbs G"},
+          "source": {
+            "default": "",
+            "description": "Источник КБЖУ на порцию",
+            "maxLength": 2000,
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "title": "MealNutrition",
+        "type": "object"
+      },
+      "Unmeasured": {
+        "additionalProperties": false,
+        "properties": {
+          "exclude_reason": {
+            "description": "Явное исключение добавки без веса, например специи по вкусу",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Exclude Reason",
+            "type": "string"
+          }
+        },
+        "required": ["exclude_reason"],
+        "title": "Unmeasured",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "items": {"items": {"$ref": "#/$defs/Meal"}, "title": "Items", "type": "array"},
+      "operation_key": {"title": "Operation Key", "type": "string"}
+    },
+    "required": ["items", "operation_key"],
+    "title": "save_mealsArguments",
+    "type": "object"
+  },
+  "lavka_status": {"properties": {}, "title": "lavka_statusArguments", "type": "object"},
+  "set_location": {
+    "properties": {
+      "lat": {"anyOf": [{"type": "number"}, {"type": "null"}], "default": null, "title": "Lat"},
+      "lon": {"anyOf": [{"type": "number"}, {"type": "null"}], "default": null, "title": "Lon"},
+      "address_id": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Address Id"},
+      "label": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Label"}
+    },
+    "title": "set_locationArguments",
+    "type": "object"
+  },
+  "list_addresses": {"properties": {}, "title": "list_addressesArguments", "type": "object"},
+  "use_address": {
+    "properties": {
+      "name": {"title": "Name", "type": "string"},
+      "flat": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Flat"},
+      "entrance": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Entrance"},
+      "comment": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Comment"}
+    },
+    "required": ["name"],
+    "title": "use_addressArguments",
+    "type": "object"
+  },
+  "set_delivery_address": {
+    "properties": {
+      "query": {"title": "Query", "type": "string"},
+      "flat": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Flat"},
+      "entrance": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Entrance"},
+      "comment": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Comment"}
+    },
+    "required": ["query"],
+    "title": "set_delivery_addressArguments",
+    "type": "object"
+  },
+  "search_products": {
+    "properties": {
+      "query": {"title": "Query", "type": "string"},
+      "limit": {"default": 20, "title": "Limit", "type": "integer"}
+    },
+    "required": ["query"],
+    "title": "search_productsArguments",
+    "type": "object"
+  },
+  "get_product": {
+    "properties": {"product": {"title": "Product", "type": "string"}},
+    "required": ["product"],
+    "title": "get_productArguments",
+    "type": "object"
+  },
+  "list_categories": {
+    "properties": {"layout_slug": {"default": "grocery", "title": "Layout Slug", "type": "string"}},
+    "title": "list_categoriesArguments",
+    "type": "object"
+  },
+  "get_category_group": {
+    "properties": {
+      "group_id": {"title": "Group Id", "type": "string"},
+      "layout_slug": {"default": "grocery", "title": "Layout Slug", "type": "string"}
+    },
+    "required": ["group_id"],
+    "title": "get_category_groupArguments",
+    "type": "object"
+  },
+  "get_category_products": {
+    "properties": {
+      "category_id": {"title": "Category Id", "type": "string"},
+      "subcategory": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Subcategory"},
+      "limit": {"default": 50, "title": "Limit", "type": "integer"},
+      "group_id": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Group Id"},
+      "layout_slug": {"default": "grocery", "title": "Layout Slug", "type": "string"}
+    },
+    "required": ["category_id"],
+    "title": "get_category_productsArguments",
+    "type": "object"
+  },
+  "view_cart": {"properties": {}, "title": "view_cartArguments", "type": "object"},
+  "add_to_cart": {
+    "properties": {
+      "product_id": {"title": "Product Id", "type": "string"},
+      "quantity": {"default": 1, "title": "Quantity", "type": "integer"},
+      "price": {"anyOf": [{"type": "number"}, {"type": "null"}], "default": null, "title": "Price"}
+    },
+    "required": ["product_id"],
+    "title": "add_to_cartArguments",
+    "type": "object"
+  },
+  "update_cart_item": {
+    "properties": {
+      "product_id": {"title": "Product Id", "type": "string"},
+      "quantity": {"title": "Quantity", "type": "integer"}
+    },
+    "required": ["product_id", "quantity"],
+    "title": "update_cart_itemArguments",
+    "type": "object"
+  },
+  "clear_cart": {"properties": {}, "title": "clear_cartArguments", "type": "object"},
+  "active_orders": {"properties": {}, "title": "active_ordersArguments", "type": "object"},
+  "order_history": {
+    "properties": {
+      "limit": {"default": 20, "title": "Limit", "type": "integer"},
+      "last_order_id": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Last Order Id"}
+    },
+    "title": "order_historyArguments",
+    "type": "object"
+  },
+  "get_order": {
+    "properties": {"order_id": {"title": "Order Id", "type": "string"}},
+    "required": ["order_id"],
+    "title": "get_orderArguments",
+    "type": "object"
+  },
+  "search_foods": {
+    "properties": {
+      "query": {"title": "Query", "type": "string"},
+      "page": {"default": 0, "title": "Page", "type": "integer"}
+    },
+    "required": ["query"],
+    "title": "search_foodsArguments",
+    "type": "object"
+  },
+  "get_food": {
+    "properties": {"food_id": {"title": "Food Id", "type": "string"}},
+    "required": ["food_id"],
+    "title": "get_foodArguments",
+    "type": "object"
+  },
+  "get_diary": {
+    "properties": {"date": {"title": "Date", "type": "string"}},
+    "required": ["date"],
+    "title": "get_diaryArguments",
+    "type": "object"
+  },
+  "add_food": {
+    "properties": {
+      "date": {"title": "Date", "type": "string"},
+      "meal": {"enum": ["breakfast", "lunch", "dinner", "other"], "title": "Meal", "type": "string"},
+      "food_id": {"title": "Food Id", "type": "string"},
+      "serving_id": {"title": "Serving Id", "type": "string"},
+      "number_of_units": {"title": "Number Of Units", "type": "number"},
+      "name": {"title": "Name", "type": "string"}
+    },
+    "required": ["date", "meal", "food_id", "serving_id", "number_of_units", "name"],
+    "title": "add_foodArguments",
+    "type": "object"
+  },
+  "delete_food": {
+    "properties": {
+      "date": {"title": "Date", "type": "string"},
+      "food_entry_id": {"title": "Food Entry Id", "type": "string"}
+    },
+    "required": ["date", "food_entry_id"],
+    "title": "delete_foodArguments",
+    "type": "object"
+  },
+  "get_weights": {
+    "properties": {"date": {"title": "Date", "type": "string"}},
+    "required": ["date"],
+    "title": "get_weightsArguments",
+    "type": "object"
+  },
+  "update_weight": {
+    "properties": {
+      "date": {"title": "Date", "type": "string"},
+      "current_weight_kg": {"exclusiveMinimum": 0, "title": "Current Weight Kg", "type": "number"},
+      "comment": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Comment"},
+      "goal_weight_kg": {
+        "anyOf": [{"exclusiveMinimum": 0, "type": "number"}, {"type": "null"}],
+        "default": null,
+        "title": "Goal Weight Kg"
+      },
+      "current_height_cm": {
+        "anyOf": [{"exclusiveMinimum": 0, "type": "number"}, {"type": "null"}],
+        "default": null,
+        "title": "Current Height Cm"
+      }
+    },
+    "required": ["date", "current_weight_kg"],
+    "title": "update_weightArguments",
+    "type": "object"
+  },
+  "get_food_preferences": {"properties": {}, "title": "get_food_preferencesArguments", "type": "object"},
+  "fatsecret_status": {"properties": {}, "title": "fatsecret_statusArguments", "type": "object"},
+  "account_status": {"properties": {}, "title": "account_statusArguments", "type": "object"}
+}
