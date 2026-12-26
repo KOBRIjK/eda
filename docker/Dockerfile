@@ -14,6 +14,8 @@ COPY pantry-mcp/server.py pantry-mcp/migrate.py pantry-mcp/migrate_owner.py /app
 COPY shared/eda_state.py shared/eda_users.py shared/eda_access.py shared/eda_oauth.py shared/eda_lavka.py shared/eda_invites.py shared/eda_fatsecret_setup.py /app/
 COPY shared/eda_refresh.py shared/eda_mcp_roles.py shared/eda_local_mcp.py shared/eda_workers.py shared/eda_products.py /app/
 COPY shared/foods.csv /app/
+COPY shared/eda_culinary.py /app/
+COPY shared/culinary/forms.csv shared/culinary/groups.csv shared/culinary/ingredients.csv /app/culinary/
 COPY shared/eda_mail.py shared/eda_registration.py /app/
 COPY shared/eda_recipes.py shared/eda_unitools.py /app/
 COPY shared/eda_shopping.py /app/
@@ -33,6 +35,7 @@ COPY fatsecret-connector/tests/*.py /tests/fatsecret/tests/
 COPY yandex-lavka-mcp/tests/*.py /tests/lavka/tests/
 COPY yandex-lavka-mcp/scripts/solve_captcha.py yandex-lavka-mcp/scripts/smoke.py /tests/lavka/scripts/
 COPY tests/test_stack.py tests/test_users.py tests/test_access.py tests/test_personal.py tests/test_lavka_owner.py /tests/
+COPY tests/test_culinary.py /tests/
 COPY tests/test_mcp_roles.py tests/test_local_mcp.py tests/test_unitools.py /tests/
 COPY contracts/menu/v1/schema.json contracts/menu/v1/examples.json /contracts/menu/v1/
 COPY tests/test_menu_contract.py /tests/
