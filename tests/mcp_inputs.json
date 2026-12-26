@@ -790,6 +790,39 @@
     "title": "save_recipeArguments",
     "type": "object"
   },
+  "preview_recipe_variants": {
+    "$defs": {
+      "Selection": {
+        "additionalProperties": false,
+        "properties": {
+          "line_id": {"maxLength": 200, "minLength": 1, "pattern": "\\S", "title": "Line Id", "type": "string"},
+          "option_id": {"maxLength": 200, "minLength": 1, "pattern": "\\S", "title": "Option Id", "type": "string"},
+          "quantity": {"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,6})?$", "title": "Quantity", "type": "string"},
+          "unit": {"enum": ["g", "ml", "pcs", "pack"], "title": "Unit", "type": "string"}
+        },
+        "required": ["line_id", "option_id", "quantity", "unit"],
+        "title": "Selection",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "template_id": {"enum": ["oatmeal", "omelet", "poultry"], "title": "Template Id", "type": "string"},
+      "product_id": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Product Id"},
+      "items": {
+        "anyOf": [{"items": {"$ref": "#/$defs/Selection"}, "type": "array"}, {"type": "null"}],
+        "default": null,
+        "title": "Items"
+      },
+      "input_version": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Input Version"},
+      "replacement": {
+        "anyOf": [{"$ref": "#/$defs/Selection"}, {"type": "null"}],
+        "default": null
+      }
+    },
+    "required": ["template_id"],
+    "title": "preview_recipe_variantsArguments",
+    "type": "object"
+  },
   "preview_recipe": {
     "$defs": {
       "Selection": {

@@ -49,7 +49,7 @@ def _foods(c, ids):
                                  tuple(aliases[row['food_id']]), products[row['food_id']]) for row in rows}
 
 
-def _current_profile(c, ids, for_mcp, read_goals):
+def current_profile(c, ids, for_mcp, read_goals=None):
     lists = diet_lists(c, for_mcp=for_mcp)
     if not lists or not diet_catalog_available(c):
         return None
@@ -76,7 +76,7 @@ def _check_current(catalog, request, compositions, *, for_mcp, read_goals, dish,
     try:
         with storage_connection(None, None, snapshot=True) as c:
             bind_user(c)
-            profile = _current_profile(c, sorted(ids), for_mcp, read_goals)
+            profile = current_profile(c, sorted(ids), for_mcp, read_goals)
     except psycopg.Error:
         # Never pass database diagnostics or a partially checked profile to the client.
         profile = None
