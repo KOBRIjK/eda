@@ -45,6 +45,7 @@
 !meals-mcp/server.py
 !meals-mcp/test_optimizer.py
 !meals-mcp/test_server.py
+!meals-mcp/verification.py
 !pantry-mcp/__init__.py
 !pantry-mcp/migrate.py
 !pantry-mcp/migrate_owner.py
