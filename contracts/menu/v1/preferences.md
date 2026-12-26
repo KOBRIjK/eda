@@ -7,20 +7,31 @@
 
 ```python
 from eda_menu_preferences import rank_candidates
-from eda_menu_profile import check_account_menu
+from eda_menu_profile import check_account_menu, optimize_account_menu
 
-decision = check_account_menu(catalog, request, compositions, read_goals=read_goals)
-if decision['status'] == 'ok':
-    # После расчёта с decision['goals'] проверьте полученное блюдо.
-    decision = check_account_menu(catalog, request, compositions, dish=dish, read_goals=read_goals)
-result = rank_candidates({request['request_id']: decision})
+decisions = {
+    key: check_account_menu(catalog, request, compositions, read_goals=read_goals)
+    for key, request in requests.items()
+}
+ranking = rank_candidates(decisions)
+for key in ranking['candidates']:
+    request = requests[key]
+    result = optimize_account_menu(catalog, request, compositions, read_goals=read_goals)
+    if result.response['status'] == 'ok':
+        break
 ```
 
 Вызов выполняется внутри серверного контекста `as_user` с ограниченной ролью.
-Для MCP используйте только `check_mcp_menu`. Он проверяет `share_mcp` до чтения
+Для MCP используйте только `check_mcp_menu` и `optimize_mcp_menu`. Они проверяют `share_mcp` до чтения
 состава и целей. Без разрешения, личной записи или доступных правил ответ
 одинаков. Сведения о наличии списков и личные синонимы не возвращаются.
 Клиент не передаёт ID пользователя, правила, признак согласия или подтверждение состава.
+
+Функции `optimize_account_menu` и `optimize_mcp_menu` самостоятельно проверяют
+вход и результат [оптимизатора O1](../../../meals-mcp/optimizer.md). Они передают
+ему жёсткие границы профиля вместе с разовым ограничением. После расчёта
+повторно читают правила, цели и разрешения. Если разрешение отозвано или цели
+изменились, порция не возвращается. Между проверками нет открытой транзакции.
 
 ## Состав
 
@@ -46,7 +57,7 @@ compositions = {
   устаревшая связь, цикл или глубина от 65 уровней требуют уточнения.
 - Справочник проверяется по ID продукта и всех родительских категорий. Текст
   сравнивается по целым словам и фразам, включая подтверждённые названия и синонимы
-  активного профиля. Учитываются регистр, пробелы и варианты «е» и «ё».
+  активного профиля. Поиск игнорирует регистр, лишние пробелы и различие «е» и «ё».
   Формы слов и производные без подтверждённых названий не выводятся автоматически.
 - Нулевая фиксированная строка не участвует. Для переменного количества,
   которое может стать положительным, проверка выполняется до расчёта.
@@ -70,6 +81,6 @@ compositions = {
   для ингредиента, `line_id`. При пустом выборе сохраняются причины отказов.
   Если хотя бы один вариант ещё можно уточнить, общий результат — `missing_data`.
 
-Проверка сравнивает переданное КБЖУ с границами. Независимый пересчёт массы,
+Проверка сравнивает переданные КБЖУ с границами. Независимый пересчёт массы,
 коэффициентов и пропорций выполняется отдельно в O2. Проверка не сохраняет блюдо,
 не меняет запасы, профиль, корзину или дневник.

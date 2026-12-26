@@ -70,3 +70,42 @@ def check_mcp_menu(catalog, request, compositions, *, read_goals=None, dish=None
 def check_account_menu(catalog, request, compositions, *, read_goals=None, dish=None, tags=()):
     """Authenticated cabinet only. Its own profile is readable independently of MCP sharing."""
     return _check_current(catalog, request, compositions, for_mcp=False, read_goals=read_goals, dish=dish, tags=tags)
+
+
+def _optimize(check, catalog, request, compositions, *, read_goals=None, name=None,
+              ratios=(), scale_recipe=False, tolerances=None):
+    # Keep CP-SAT out of account startup and never hold a transaction while solving.
+    from meals.optimizer import OptimizationResult, optimize_meal
+
+    def refusal(status, issues):
+        header = {key: request[key] for key in ('schema_version', 'input_version', 'request_id')}
+        return OptimizationResult(dict(header, status=status, issues=issues), status)
+
+    before = check(catalog, request, compositions, read_goals=read_goals)
+    if before['status'] != 'ok':
+        return refusal(before['status'], before['issues'])
+
+    goals = before['goals']
+    low, high = goals['minimum'], goals['maximum']
+    bounds = {key: (low.get(key), high.get(key)) for key in low.keys() | high.keys()}
+    prepared = dict(request, targets=goals['targets'])
+    result = optimize_meal(prepared, catalog, name=name, ratios=ratios, scale_recipe=scale_recipe,
+                           bounds=bounds, tolerances=tolerances)
+
+    after = check(catalog, request, compositions, read_goals=read_goals, dish=result.response.get('dish'))
+    if after['status'] != 'ok':
+        return refusal(after['status'], after['issues'])
+    if after['goals'] != goals:
+        return refusal('missing_data', [dict(field='targets', message='Цели изменились во время расчёта.',
+                                             suggestion='Повторите подбор с актуальными целями.')])
+    return result
+
+
+def optimize_mcp_menu(catalog, request, compositions, **options):
+    """Apply MCP consent and exclusions before and after the O1 calculation."""
+    return _optimize(check_mcp_menu, catalog, request, compositions, **options)
+
+
+def optimize_account_menu(catalog, request, compositions, **options):
+    """Optimize a personal selection or replacement in the authenticated cabinet."""
+    return _optimize(check_account_menu, catalog, request, compositions, **options)
