@@ -1,6 +1,6 @@
 """Exercise the actual ASGI boundaries without external services or owner data."""
 import secrets
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx
 import pytest
@@ -8,8 +8,27 @@ from mcp.server.fastmcp import FastMCP
 
 from eda_local_mcp import LocalMCP, serve
 from eda_oauth import BearerGate, Settings
+from mcp_contract import INPUTS, TOOLS, assert_tools
 
 LIST = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}
+
+
+def test_every_input_schema_has_a_registered_tool():
+    assert set(INPUTS) == {name for tools in TOOLS.values() for name in tools}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('service', ['pantry', 'meals', 'fatsecret', 'lavka'])
+async def test_local_tool_contract(service):
+    from fatsecret_connector.server import create_server
+    from meals import server as meals
+    from pantry import server as pantry
+    from yandex_lavka_mcp.server import mcp as lavka
+
+    servers = {'pantry': pantry.mcp, 'meals': meals.mcp, 'lavka': lavka,
+               'fatsecret': create_server(client=Mock())}
+    tools = await servers[service].list_tools()
+    assert_tools(service, [t.model_dump(mode='json', by_alias=True, exclude_none=True) for t in tools])
 
 
 @pytest.mark.parametrize('bad', ['', 'x' * 31, 'x' * 257, ' ' + 'y' * 40, 'ж' * 40])

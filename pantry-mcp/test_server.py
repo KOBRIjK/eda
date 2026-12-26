@@ -188,28 +188,40 @@ class PantryTests(unittest.TestCase):
         self.assertEqual(len(s.stock_history()['events']), 4)
 
     def test_upgrade_preserves_old_retry_and_data(self):
-        item = s.StockInput(name='Яйца', quantity='10', unit='pcs')
-        first = self.receive()
-        payload = {'kind': 'receive', 'items': [item.model_dump(exclude={'nutrition', 'product_id'})], 'reason': 'сверка'}
+        # A pre-nutrition receipt, independent of today's model defaults and result builder.
+        item = dict(name='Яйца', quantity='10', unit='pcs', location='не уточнено',
+                    expires_on=None, note='', external_ids={})
+        payload = {'kind': 'receive', 'items': [item], 'reason': 'сверка'}
         fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        stamp = '2024-01-01T00:00:00+00:00'
+        batch = dict(item, id='old', revision=1, updated_at=stamp)
+        result = dict(operation_key='initial', already_applied=False, items=[batch])
         with s.connect(True) as c:
-            # Simulate the schema and cached result from the previous release.
             c.execute('ALTER TABLE stock DROP COLUMN nutrition')
             c.execute('ALTER TABLE events DROP COLUMN before_nutrition, DROP COLUMN after_nutrition')
-            old_result = json.loads(json.dumps(first))
-            old_result['items'][0].pop('nutrition')
-            old_result['items'][0].pop('remaining_nutrition')
-            c.execute('UPDATE operations SET fingerprint=%s,result=%s', (fingerprint, json.dumps(old_result)))
+            c.execute("""INSERT INTO stock(id,name,quantity,unit,location,note,external_ids,updated_at)
+                         VALUES ('old','Яйца','10','pcs','не уточнено','','{}',%s)""", (stamp,))
+            c.execute("""INSERT INTO operations(key,fingerprint,result,created_at)
+                         VALUES ('initial',%s,%s,%s)""", (fingerprint, json.dumps(result), stamp))
+            c.execute("""INSERT INTO events(operation_key,stock_id,action,after_quantity,reason,created_at)
+                         VALUES ('initial','old','receive','10','сверка',%s)""", (stamp,))
         s.initialize()
         s.initialize()
-        self.assertTrue(self.receive()['already_applied'])
-        current = s.list_stock()['items'][0]
-        self.assertEqual(current['id'], first['items'][0]['id'])
-        self.assertEqual(current['revision'], 1)
-        self.assertIsNone(current['nutrition'])
-        self.assertEqual(len(s.stock_history()['events']), 1)
-        with self.assertRaises(ValueError):
-            s.receive_stock([item.model_copy(update={'nutrition': s.Nutrition(basis_quantity='1', source='этикетка')})], 'initial', 'сверка')
+        self.assertEqual(self.receive(), dict(result, already_applied=True))
+        with self.assertRaisesRegex(ValueError, 'operation_key'):
+            self.receive('20')
+        with self.assertRaisesRegex(ValueError, 'operation_key'):
+            label = s.Nutrition(basis_quantity='1', source='этикетка')
+            s.receive_stock([s.StockInput(**item, nutrition=label)], 'initial', 'сверка')
+        self.assertEqual(s.list_stock(), {'count': 1, 'items': [
+            dict(batch, nutrition=None, remaining_nutrition=None)]})
+        self.assertEqual(s.stock_history(), {'next_before_event_id': None, 'events': [
+            dict(id=1, operation_key='initial', stock_id='old', action='receive', reason='сверка',
+                 name='Яйца', unit='pcs', before_quantity=None, after_quantity='10', created_at=stamp,
+                 before_nutrition=None, after_nutrition=None)]})
+        with s.connect() as c:
+            self.assertEqual(c.execute('SELECT key,fingerprint,result::jsonb FROM operations').fetchall(),
+                             [dict(key='initial', fingerprint=fingerprint, result=result)])
 
     def test_stdio_two_sessions_persistence(self):
         async def run():

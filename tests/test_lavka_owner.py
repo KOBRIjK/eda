@@ -1,5 +1,6 @@
 """Offline OAuth and the real ASGI transport, only disposable data and read-only calls."""
 import asyncio
+import json
 from unittest.mock import patch
 
 import httpx
@@ -10,6 +11,7 @@ from eda_invites import enable_data
 from eda_lavka import PATH, PORT, SCOPE, main, owner_app
 from eda_oauth import METADATA
 from eda_state import save_state
+from mcp_contract import assert_tools
 from test_access import CONFIG, ISSUER, MAIL, RESOURCE, access, database, offline_signer
 from test_mcp_roles import provision_logins
 
@@ -18,6 +20,13 @@ LAVKA = RESOURCE.removesuffix('/mcp') + PATH
 LIST = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}
 STATUS = {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call',
           'params': {'name': 'lavka_status', 'arguments': {}}}
+
+
+def sse_result(response):
+    assert response.status_code == 200
+    assert response.headers['content-type'].startswith('text/event-stream')
+    message, = (line.removeprefix('data:') for line in response.iter_lines() if line.startswith('data:'))
+    return json.loads(message)['result']
 
 
 def test_server_requires_explicit_mode_and_oauth(monkeypatch):
@@ -69,7 +78,7 @@ def test_only_bound_owner_can_access_lavka(access, monkeypatch):
         assert (await client.post('/mcp', json=LIST)).status_code == 404
         assert (await client.get('/account')).status_code == 404
         meta = (await client.get(METADATA + PATH)).json()
-        assert meta['resource'] == LAVKA and meta['scopes_supported'] == [SCOPE]
+        assert meta['resource'] == LAVKA and meta['scopes_supported'] == ['eda:lavka']
         challenge = await client.post(PATH, json=LIST)
         assert challenge.status_code == 401
         assert METADATA + PATH in challenge.headers['www-authenticate']
@@ -89,14 +98,15 @@ def test_only_bound_owner_can_access_lavka(access, monkeypatch):
         assert (await client.get(PATH, headers=identity(sub='friend', email=MAIL))).status_code == 403
         assert (await client.post(PATH + '?q=1', headers=headers, json=LIST)).status_code == 401
         listing = await client.post(PATH, headers=headers, json=LIST)
-        assert listing.status_code == 200 and 'lavka_status' in listing.text
-        assert 'view_cart' in listing.text and 'add_to_cart' in listing.text
-        assert all(name in listing.text for name in ('active_orders', 'order_history', 'get_order'))
+        assert_tools('lavka', sse_result(listing)['tools'])
         assert 'checkout_preview' not in listing.text and 'confirm_order' not in listing.text
-        assert 'list_stock' not in listing.text and 'fatsecret_status' not in listing.text
         status = await client.post(PATH, headers=headers, json=STATUS)
-        assert status.status_code == 200 and 'location_set' in status.text
         assert 'private-fixture-only' not in status.text
+        result = sse_result(status)
+        expected = {'authenticated': False, 'location_set': False, 'location': None, 'base_url': 'default'}
+        assert result['isError'] is False and result['structuredContent'] == expected
+        block, = result['content']
+        assert block['type'] == 'text' and json.loads(block['text']) == expected
         with psycopg.connect(d.admin) as c:
             c.execute('UPDATE users SET is_active=false WHERE id=%s', (d.owner,))
         assert (await client.post(PATH, headers=headers, json=LIST)).status_code == 403
