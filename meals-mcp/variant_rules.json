@@ -1,0 +1,90 @@
+{
+  "oatmeal": {
+    "name": "Овсянка с фруктами", "protein_source": "молоко", "side": "фрукты",
+    "cuisine": "домашняя", "dish_type": "каша", "method": "варка", "taste": "сладкий", "minutes": 15,
+    "instructions": "Отмерить молоко и сухие хлопья отдельно. Сварить хлопья на молоке. При подаче добавить нарезанные фрукты без сердцевины и выбранную посыпку, если она есть в составе.",
+    "roles": [
+      {
+        "line_id": "grain", "required": true, "pinned": false,
+        "quantity": "50", "unit": "g", "min": "30", "max": "90", "step": "5",
+        "forms": {"fdc-173904": "oats"}, "group": "oats", "method": "Варка",
+        "state": "dry", "weighing_basis": "before_cooking"
+      },
+      {
+        "line_id": "liquid", "required": true, "pinned": false,
+        "quantity": "180", "unit": "ml", "min": "90", "max": "360", "step": "10",
+        "ratio": {"to": "grain", "min": "3", "max": "4"},
+        "weighed": {"quantity": "190", "unit": "g"},
+        "forms": {"fdc-172205": "milk"}, "group": "milk", "method": "Варка",
+        "state": "ready", "weighing_basis": "as_served"
+      },
+      {
+        "line_id": "fruit", "required": true, "pinned": false,
+        "quantity": "80", "unit": "g", "min": "30", "max": "180", "step": "5",
+        "ratio": {"to": "grain", "min": "1", "max": "2"},
+        "forms": {"fdc-171688": "apple", "fdc-169118": "pear"}, "group": "porridge_fruit",
+        "method": "Без нагрева", "state": "fresh", "weighing_basis": "as_served"
+      },
+      {
+        "line_id": "topping", "required": false, "pinned": false,
+        "quantity": "5", "unit": "g", "min": "0", "max": "15", "step": "5",
+        "forms": {"fdc-170187": "walnut"}, "group": "nuts", "method": "Без нагрева",
+        "state": "ready", "weighing_basis": "as_served"
+      }
+    ]
+  },
+  "omelet": {
+    "name": "Омлет с овощами", "protein_source": "яйцо", "side": "овощи",
+    "cuisine": "домашняя", "dish_type": "омлет", "method": "жарка", "taste": "несладкий", "minutes": 15,
+    "instructions": "Отмерить сырое яйцо без скорлупы. Нарезать съедобную часть овощей. Отмерить масло, обжарить овощи, залить взбитым яйцом и готовить под крышкой до готовности.",
+    "roles": [
+      {
+        "line_id": "protein", "required": true, "pinned": false,
+        "quantity": "2", "unit": "pcs", "min": "1", "max": "4", "step": "1",
+        "weighed": {"quantity": "120", "unit": "g", "min": "60", "max": "240", "step": "10"},
+        "forms": {"fdc-171287": "egg"}, "group": "whole_egg", "method": "Обжарка",
+        "state": "raw", "weighing_basis": "before_cooking"
+      },
+      {
+        "line_id": "vegetables", "required": true, "pinned": false,
+        "quantity": "100", "unit": "g", "min": "40", "max": "280", "step": "10",
+        "ratio": {"to": "protein", "min": "40", "max": "70"},
+        "weighed": {"ratio": {"to": "protein", "min": "0.75", "max": "1.25"}},
+        "forms": {"fdc-170108": "bell-pepper", "fdc-170457": "tomato"}, "group": "omelet_veg",
+        "method": "Обжарка", "state": "fresh", "weighing_basis": "before_cooking"
+      },
+      {
+        "line_id": "fat", "required": true, "pinned": true,
+        "quantity": "10", "unit": "g", "min": "0", "max": "15", "step": "1",
+        "forms": {"fdc-171025": "sunflower-oil"}, "group": "pan_oil", "method": "Обжарка",
+        "state": "ready", "weighing_basis": "as_served"
+      }
+    ]
+  },
+  "poultry": {
+    "name": "Птица с гарниром", "protein_source": "птица", "side": "рис",
+    "cuisine": "домашняя", "dish_type": "второе блюдо", "method": "запекание и варка", "taste": "несладкий", "minutes": 40,
+    "instructions": "Взвесить сырое филе грудки индейки без кожи, запечь до готовности. Взвесить сухой рис, отварить и подать с птицей. По желанию добавить свежий укроп.",
+    "roles": [
+      {
+        "line_id": "protein", "required": true, "pinned": false,
+        "quantity": "150", "unit": "g", "min": "100", "max": "250", "step": "10",
+        "forms": {"fdc-171098": "turkey-breast"}, "group": "poultry", "method": "Запекание",
+        "state": "raw", "weighing_basis": "before_cooking"
+      },
+      {
+        "line_id": "side", "required": true, "pinned": false,
+        "quantity": "60", "unit": "g", "min": "30", "max": "120", "step": "5",
+        "ratio": {"to": "protein", "min": "0.3", "max": "0.5"},
+        "forms": {"fdc-169756": "rice", "fdc-169703": "rice"}, "group": "side_grain",
+        "method": "Варка", "state": "dry", "weighing_basis": "before_cooking"
+      },
+      {
+        "line_id": "herbs", "required": false, "pinned": false,
+        "quantity": "5", "unit": "g", "min": "0", "max": "15", "step": "1",
+        "forms": {"fdc-172233": "dill"}, "group": "herbs", "method": "Без нагрева",
+        "state": "fresh", "weighing_basis": "as_served"
+      }
+    ]
+  }
+}

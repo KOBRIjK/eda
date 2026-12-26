@@ -102,7 +102,7 @@ if __name__ == '__main__':
         '/tests/test_menu_preferences.py',
         '/tests/test_recipe_lines.py',
         '/tests/test_local_mcp.py', '/tests/test_menu_contract.py', '/tests/test_unitools.py',
-        '/tests/test_recipes.py',
+        '/tests/test_recipes.py', '/tests/test_variants.py',
         '/tests/test_shopping.py',
         '-p', 'no:cacheprovider', '--tb=short')
     test_migration()

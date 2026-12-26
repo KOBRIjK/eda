@@ -1,5 +1,6 @@
 """Culinary vocabulary and versioned decisions, independent of the category tree."""
 import csv
+from decimal import Decimal
 from pathlib import Path
 
 from psycopg import sql
@@ -196,6 +197,25 @@ def menu_options(c, *, group, state, method, ingredient_id=None, form_id=None, w
     return [_option(row) for row in rows]
 
 
+def recipe_cards(c, form_ids, product_id):
+    """Resolve the reviewed SR Legacy forms in one profile snapshot. Never infer a personal product."""
+    rows = c.execute("""
+        SELECT cf.form_id, cf.ingredient_id, cf.state, cf.weighing_basis, cf.methods,
+               ARRAY(SELECT g.code FROM culinary_form_groups g WHERE g.form_id=cf.form_id) AS groups,
+               f.food_id, f.name, f.calories_kcal, f.protein_g, f.fat_g, f.carbs_g, f.source,
+               l.status, l.form_id AS linked_form, l.food_revision, l.personal,
+               l.shared_revision, l.personal_revision,
+               p.product_id, p.revision AS product_revision, p.grams_per_ml, p.grams_per_pcs
+        FROM culinary_forms cf
+        LEFT JOIN catalog_foods f ON f.source='USDA SR Legacy · FDC ' || cf.fdc_id AND f.name=cf.name
+        LEFT JOIN culinary_links l USING(food_id)
+        LEFT JOIN products p ON p.food_id=f.food_id AND p.product_id=%s AND p.alias_of IS NULL
+            AND p.user_id=NULLIF(current_setting('eda.user_id', true),'')::uuid
+        WHERE cf.form_id=ANY(%s)
+    """, (product_id, form_ids)).fetchall()
+    return {row['form_id']: row for row in rows}
+
+
 def _option(row):
     values = {k: format(row[k].normalize(), 'f') for k in ('calories_kcal', 'protein_g', 'fat_g', 'carbs_g')}
     revision = 'p' + str(row['personal_revision']) if row['personal'] else 's' + str(row['shared_revision'])
@@ -206,3 +226,35 @@ def _option(row):
                 product_id=row['product_id'], product_revision=row['product_revision'], lots=row['lots'],
                 unit='g', grams_per_unit='1',
                 nutrition=dict(values, source=row['source'], estimated=False, basis_quantity='100', unit='g'))
+
+
+class MissingFactor(ValueError):
+    """The form is confirmed but cannot be measured in the requested unit."""
+
+
+def recipe_option(row, role):
+    """A match on source and name only identifies a candidate. K1 must confirm this exact form."""
+    if not row or not row['food_id']:
+        raise ValueError('Нет точной карточки с нужным источником КБЖУ.')
+    if row['status'] != 'confirmed':
+        if row['status'] == 'rejected':
+            raise ValueError('Связь с продуктом отклонена.')
+        raise ValueError('Связь с текущей версией карточки не подтверждена.')
+    form = row['form_id']
+    if (row['linked_form'] != form or role['forms'].get(form) != row['ingredient_id']
+            or role['group'] not in row['groups'] or role['method'] not in row['methods']
+            or role['state'] != row['state'] or role['weighing_basis'] != row['weighing_basis']):
+        raise ValueError('Не подходят форма, группа, способ приготовления или момент взвешивания.')
+    # Like T1, recipes never select stock lots. Only an explicit personal product supplies a factor.
+    if role['unit'] == 'g':
+        return _option(dict(row, product_id=None, product_revision=None, lots=[]))
+    unit = role['unit']
+    factor = row.get('grams_per_' + unit)
+    if not row['product_id'] or factor is None or factor <= 0:
+        raise MissingFactor(f'Нет подтверждённой массы в граммах для {unit} у выбранного продукта этой формы.')
+    if factor * Decimal(role['max']) >= 10**9:
+        raise MissingFactor('Масса выходит за пределы допустимого диапазона.')
+    option = _option(dict(row, lots=[]))
+    option.update(unit=unit, grams_per_unit=format(factor.normalize(), 'f'),
+                  option_id=f"{option['option_id']}:{row['product_revision']}:{unit}")
+    return option
