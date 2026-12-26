@@ -59,6 +59,10 @@
 !shared/eda_unitools.py
 !shared/eda_oauth.py
 !shared/eda_products.py
+!shared/eda_culinary.py
+!shared/culinary/forms.csv
+!shared/culinary/groups.csv
+!shared/culinary/ingredients.csv
 !shared/foods.csv
 !shared/eda_refresh.py
 !shared/eda_state.py
@@ -67,6 +71,7 @@
 !tests/mcp_contract.py
 !tests/mcp_inputs.json
 !tests/test_access.py
+!tests/test_culinary.py
 !tests/test_lavka_owner.py
 !tests/test_local_mcp.py
 !tests/test_menu_contract.py
