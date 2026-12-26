@@ -35,6 +35,7 @@ COPY yandex-lavka-mcp/tests/*.py /tests/lavka/tests/
 COPY yandex-lavka-mcp/scripts/solve_captcha.py yandex-lavka-mcp/scripts/smoke.py /tests/lavka/scripts/
 COPY tests/test_stack.py tests/test_users.py tests/test_access.py tests/test_personal.py tests/test_lavka_owner.py /tests/
 COPY tests/test_mcp_roles.py tests/test_local_mcp.py tests/test_unitools.py /tests/
+COPY tests/mcp_contract.py tests/mcp_inputs.json /tests/
 COPY contracts/menu/v1/schema.json contracts/menu/v1/examples.json /contracts/menu/v1/
 COPY tests/test_menu_contract.py /tests/
 COPY tests/test_shopping.py /tests/
