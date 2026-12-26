@@ -41,8 +41,9 @@ jobs:
 
       - name: Plant harmless build-context markers
         run: |
-          mkdir -p yandex-lavka-mcp/captures
-          touch yandex-lavka-mcp/captures/eda_exclude_probe.har \
+          mkdir -p yandex-lavka-mcp/captures data
+          touch data/eda_exclude_probe.json \
+                yandex-lavka-mcp/captures/eda_exclude_probe.har \
                 yandex-lavka-mcp/src/yandex_lavka_mcp/eda_exclude_probe.py \
                 fatsecret-connector/src/fatsecret_connector/eda_exclude_probe.log \
                 fatsecret-connector/tests/eda_exclude_probe.py

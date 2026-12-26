@@ -399,6 +399,11 @@ def main():
             provision()
             print('MCP database roles ready.')
             return
+        if action == 'setup-recipes':
+            from eda_recipes import provision
+            provision()
+            print('Recipe corpus and import login ready.')
+            return
         issuer = https_url(os.environ['EDA_OAUTH_ISSUER'])
         with psycopg.connect(os.environ['EDA_DATABASE_URL']) as c:
             c.execute('SET LOCAL search_path TO public')

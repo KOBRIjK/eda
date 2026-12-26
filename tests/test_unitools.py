@@ -1,0 +1,164 @@
+"""Synthetic UniTools data only. Real logins and disposable PostgreSQL schemas."""
+import hashlib
+import json
+import secrets
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+from uuid import uuid4
+
+import psycopg
+import pytest
+from psycopg import sql
+from psycopg.conninfo import make_conninfo
+
+import eda_recipes as corpus
+import eda_unitools as job
+from test_users import database, db
+
+
+@pytest.fixture
+def snapshot(monkeypatch, tmp_path):
+    item = dict(id='seed', name={'ru': 'Семена'}, unit='g', quantity=None, scaling='fixed', note=None)
+    recipe = dict(slug='z', name={'ru': 'Смесь'}, baseServings=2, steps=[],
+                  ingredients=[item, dict(item, quantity=1.5, note={'ru': 'для подачи'})])
+    counts = dict(recipes=2, countries=1, ingredients=1, steps=0)
+    doc = dict(name='UniTools World Recipes', version='2.0.0', license='CC BY-SA 4.0',
+               licenseUrl='https://creativecommons.org/licenses/by-sa/4.0/',
+               attribution='UniTools — theunitools.com', landingPage='https://theunitools.com/en/data',
+               counts=counts, countries=[{'code': 'XX'}], recipes=[recipe, dict(recipe, slug='a', ingredients=[item])])
+    path = tmp_path / 'fixture.json'
+    monkeypatch.setattr(job, 'COUNTS', counts)
+    monkeypatch.setattr(job, 'LINES', 3)
+    monkeypatch.setattr(job, 'INPUT', path)
+
+    def pin(value):
+        data = value
+        if isinstance(value, dict):
+            data = json.dumps(value, ensure_ascii=False).replace('1.5', '1.50').encode()
+        path.write_bytes(data)
+        monkeypatch.setattr(job, 'SHA256', hashlib.sha256(data).hexdigest())
+
+    pin(doc)
+    return SimpleNamespace(doc=doc, path=path, pin=pin)
+
+
+@pytest.fixture
+def target(database):
+    schema = 'recipes_test_' + uuid4().hex
+    name = corpus.login(schema)
+    password = secrets.token_hex(24)
+    with psycopg.connect(database.admin) as c:
+        corpus.setup(c, password, schema)
+        corpus.setup(c, password, schema)
+    database.extra_roles.append(name)
+    try:
+        dsn = make_conninfo(database.admin, user=name, password=password, options=f'-csearch_path={schema}')
+        admin = make_conninfo(database.admin, options=f'-csearch_path={schema}')
+        yield SimpleNamespace(schema=schema, dsn=dsn, admin=admin, name=name)
+    finally:
+        with psycopg.connect(database.admin) as c:
+            c.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(schema)))
+
+
+def test_integrity_and_safe_report_before_connect(snapshot, monkeypatch, capsys):
+    def unexpected(*args, **kwargs):
+        pytest.fail('must validate the entire file before connecting')
+
+    monkeypatch.setattr(psycopg, 'connect', unexpected)
+
+    def failed(code, **positions):
+        assert job.main() == 1
+        output = capsys.readouterr()
+        assert not output.err
+        assert json.loads(output.out) == dict(source='unitools', version='2.0.0', status='failed',
+                                              error=code, **positions)
+
+    snapshot.path.write_bytes(snapshot.path.read_bytes() + b' ')
+    failed('checksum_mismatch')
+    snapshot.pin(b'{"private-value":}')
+    failed('invalid_json', line=1, column=18)
+    snapshot.pin(dict(snapshot.doc, version='private-value'))
+    failed('invalid_metadata')
+    snapshot.pin(dict(snapshot.doc, recipes=snapshot.doc['recipes'][:1]))
+    failed('count_mismatch')
+    first = snapshot.doc['recipes'][0]
+    snapshot.pin(dict(snapshot.doc, recipes=[first, first]))
+    failed('duplicate_recipe', recipe_no=2)
+    first['ingredients'][1]['quantity'] = 'private-value'
+    snapshot.pin(snapshot.doc)
+    failed('invalid_ingredient', recipe_no=1, line_no=2)
+
+
+def test_safe_connection_error(snapshot, monkeypatch, capsys):
+    def fail(*args, **kwargs):
+        raise psycopg.OperationalError('private-value')
+
+    monkeypatch.setattr(psycopg, 'connect', fail)
+    assert job.main() == 1
+    result = capsys.readouterr()
+    assert not result.err
+    assert json.loads(result.out) == dict(source='unitools', version='2.0.0', status='failed',
+                                          error='database_error')
+
+
+def test_concurrent_replay_preserves_source_and_lines(snapshot, target):
+    def run(_):
+        return job.load(snapshot.path, target.dsn, target.schema)
+
+    with ThreadPoolExecutor(2) as pool:
+        reports = list(pool.map(run, range(2)))
+    assert sorted(r['status'] for r in reports) == ['already_imported', 'imported']
+    assert all(r['recipes'] == 2 and r['lines'] == 3 for r in reports)
+    with psycopg.connect(target.dsn) as c:
+        assert c.execute("""SELECT source_id, version, revision, sha256, metadata->>'attribution'
+                            FROM sources""").fetchall() == [
+            (job.SOURCE, job.VERSION, job.REVISION, job.SHA256, snapshot.doc['attribution'])]
+        rows = c.execute("""SELECT recipe_id, line_no, raw FROM ingredient_lines
+                            ORDER BY recipe_no, line_no""").fetchall()
+        assert rows == [(r['slug'], n, i) for r in snapshot.doc['recipes']
+                        for n, i in enumerate(r['ingredients'], 1)]
+        assert '1.50' in c.execute('SELECT raw::text FROM ingredient_lines WHERE line_no=2').fetchone()[0]
+    snapshot.path.write_bytes(b'broken')
+    with pytest.raises(job.ImportFailure, match='checksum_mismatch'):
+        run(0)
+    snapshot.pin(dict(snapshot.doc, generatedAt='different'))
+    with pytest.raises(job.ImportFailure, match='version_conflict'):
+        run(0)
+    with psycopg.connect(target.admin) as c:
+        assert c.execute('SELECT count(*) FROM ingredient_lines').fetchone() == (3,)
+
+
+def test_failed_write_rolls_back_source_and_rows(snapshot, target):
+    with psycopg.connect(target.admin) as c:
+        c.execute('ALTER TABLE recipes ADD CHECK (recipe_no < 2)')
+    with pytest.raises(psycopg.errors.CheckViolation):
+        job.load(snapshot.path, target.dsn, target.schema)
+    with psycopg.connect(target.admin) as c:
+        for table in ('sources', 'recipes', 'ingredient_lines'):
+            assert not c.execute(sql.SQL('SELECT 1 FROM {}').format(sql.Identifier(table))).fetchone()
+
+
+def test_importer_isolated_from_personal_data(db, target, snapshot):
+    role = sql.Identifier(target.name)
+    with psycopg.connect(db.admin) as c:
+        app = sql.Identifier(c.execute('SELECT current_schema()').fetchone()[0])
+        c.execute('CREATE TABLE diary(id int); CREATE TABLE orders(id int); CREATE TABLE calendar(id int)')
+        # As in public, USAGE alone must never expose application data.
+        c.execute(sql.SQL('GRANT USAGE ON SCHEMA {} TO {}').format(app, role))
+    with psycopg.connect(target.dsn) as c:
+        corpus.check_login(c, target.schema)
+        for table in ('users', 'connector_state', 'meals', 'meal_ingredients', 'stock', 'events',
+                      'operations', 'diary', 'orders', 'calendar'):
+            for query in ('SELECT * FROM {}.{}', 'DELETE FROM {}.{}'):
+                with pytest.raises(psycopg.errors.InsufficientPrivilege), c.transaction():
+                    c.execute(sql.SQL(query).format(app, sql.Identifier(table)))
+        for query in ('CREATE TABLE extra(id int)', 'DELETE FROM recipes', 'UPDATE sources SET version=NULL',
+                      'TRUNCATE sources CASCADE', 'SET ROLE eda'):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), c.transaction():
+                c.execute(query)
+    with pytest.raises(PermissionError):
+        job.load(snapshot.path, target.admin, target.schema)
+    with psycopg.connect(db.admin) as c:
+        c.execute(sql.SQL('GRANT SELECT (id) ON users TO {}').format(role))
+    with pytest.raises(PermissionError):
+        job.load(snapshot.path, target.dsn, target.schema)

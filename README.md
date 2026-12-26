@@ -658,6 +658,71 @@ if ($LASTEXITCODE) { throw 'Product setup failed' }
 с закреплёнными ингредиентами и три причины отказа. Это тестовые данные для разработки.
 Подбор пока не подключён к рабочим сервисам.
 
+## Импорт рецептов UniTools
+
+Источник `unitools` закреплён на версии **UniTools World Recipes 2.0.0** от 2026-09-02,
+[коммит 2f554073f7e730b18d707fe1164d18308f6ec16c](https://github.com/farcrak/unitools-recipes/tree/2f554073f7e730b18d707fe1164d18308f6ec16c).
+В имени JSON осталось `v1`. Контрольная сумма SHA-256 исходных 2 733 812 байт
+равна `41fdc0572b7272ca557d2df22a0fac1cc1f18146e97ebd2c8258c395daf87d8a`.
+
+Данные рецептов предоставлены [UniTools — theunitools.com](https://theunitools.com/en/data),
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+При распространении укажите автора, источник, лицензию и внесённые изменения.
+Переработанные данные распространяйте на тех же условиях, без дополнительных ограничений.
+Eda сохраняет объекты рецептов без правок и добавляет нумерацию и сведения о загрузке.
+Фотографии не скачиваются. Для них действуют отдельные лицензии, указанные в `photo`.
+
+### Загрузка из корня проекта в PowerShell
+
+Нужен работающий PostgreSQL из корневого Compose. Задайте в закрытом `.env`
+отдельный случайный `EDA_RECIPE_IMPORT_PASSWORD` длиной от 32 символов.
+Сборка использует общий образ. Перед первой настройкой на действующей базе
+сделайте полную резервную копию и проверьте её наличие.
+
+```powershell
+docker compose build pantry
+if ($LASTEXITCODE) { throw 'Build failed' }
+docker compose run --rm backup
+if ($LASTEXITCODE) { throw 'Backup failed' }
+docker compose run --rm --no-deps access-admin setup-recipes
+if ($LASTEXITCODE) { throw 'Recipe setup failed' }
+```
+
+[Подготовка схемы](shared/eda_recipes.py) повторяема и сохраняет пароль существующей роли.
+Для [импорта](shared/eda_unitools.py) скачайте только закреплённый файл.
+По умолчанию он монтируется из `data/` только для чтения. Для другого расположения
+задайте `EDA_UNITOOLS_FILE` с абсолютным путём к файлу. Исходный корпус не входит в Git и образ.
+
+```powershell
+$file = './data/unitools-recipes-v1.json'
+if (-not (Test-Path -LiteralPath $file)) {
+    New-Item -ItemType Directory -Force -Path ./data | Out-Null
+    curl.exe --fail --location --output $file https://raw.githubusercontent.com/farcrak/unitools-recipes/2f554073f7e730b18d707fe1164d18308f6ec16c/unitools-recipes-v1.json
+    if ($LASTEXITCODE) { throw 'Download failed' }
+}
+docker compose run --rm --no-deps import-unitools
+if ($LASTEXITCODE) { throw 'Import failed' }
+```
+
+До подключения к базе импортёр проверяет SHA-256, метаданные, русские названия,
+уникальность ID рецептов и итоги. В отчёте ожидаются `status=imported`, `recipes=501`,
+`lines=5404`. В заголовке файла `counts.ingredients=755` означает число разных ID
+ингредиентов. Повтор сверяет сохранённые данные и возвращает `already_imported`.
+Загрузка атомарна. При ошибке команда завершается с ненулевым кодом и выдаёт
+JSON с кодом ошибки и, когда возможно, позицией без исходного текста. При
+`checksum_mismatch` проверьте, что файл скачан по закреплённой ссылке без перекодировки.
+
+В схеме `recipe_corpus` таблица `sources` хранит источник, версию, коммит, URL, SHA-256,
+заголовок JSON и число строк. В `recipes` хранятся исходные объекты `raw` и ID `recipe_id`
+из `slug`. Представление `ingredient_lines` раскрывает исходный массив без пересчёта мер
+и подстановки количеств вместо `null`. Ключ строки состоит из `source_id`, `version`,
+`recipe_id` и `line_no`. Для исходного порядка внутри версии сортируйте по
+`recipe_no, line_no`, оба номера начинаются с 1.
+
+Команда запускается явно под ролью `eda_recipe_import`. Ей разрешены чтение и
+добавление данных корпуса. У неё нет доступа к профилям, личным блюдам, запасам,
+дневнику, календарю и заказам. Запуск MCP не загружает рецепты.
+
 ## Хранение блюд вне контекста чата
 
 Сервис [meals-mcp/server.py](meals-mcp/server.py) хранит блюда в таблице PostgreSQL `meals`, а их ингредиенты — в `meal_ingredients`. Таблица `meal_operations` сохраняет результаты операций для защиты от повторов. Схему готовит `access-admin setup-mcp`. Полная копия через `docker compose run --rm backup` включает блюда. Инструмент `backup_pantry` сохраняет только запасы и их историю.
@@ -854,6 +919,9 @@ docker compose run --rm backup
 ### Восстановление полной копии
 
 Роли PostgreSQL не входят в дамп отдельной базы. Если восстанавливаете копию с правами MCP в другом кластере, сначала подготовьте четыре логина командой `access-admin setup-mcp` в пустой базе. Для профилей также нужны роли из раздела о переносе и соответствующие роли OAuth. После восстановления повторно проверьте права через `setup-mcp`.
+
+Если копия содержит `recipe_corpus`, заранее создайте логин `eda_recipe_import`
+через `access-admin setup-recipes` в пустой базе и повторите команду после восстановления.
 
 Восстановление ниже **заменяет текущие данные** содержимым выбранной копии. Выполняйте его только при намеренном восстановлении, предварительно создав новую копию текущего состояния. Это не команда обычного запуска или миграции.
 

@@ -31,7 +31,8 @@ def main():
     admin = secrets.token_hex(24)
     passwords = {k: secrets.token_hex(24) for k in services}
     tokens = {k: secrets.token_hex(32) for k in services}
-    env = dict(os.environ, POSTGRES_PASSWORD=admin)
+    importer = secrets.token_hex(24)
+    env = dict(os.environ, POSTGRES_PASSWORD=admin, EDA_RECIPE_IMPORT_PASSWORD=importer)
     env.pop('COMPOSE_ENV_FILES', None)
     env.update({f'EDA_{k.upper()}_PASSWORD': v for k, v in passwords.items()})
     env.update({f'EDA_{k.upper()}_MCP_TOKEN': v for k, v in tokens.items()})
@@ -55,6 +56,18 @@ def main():
                 assert not nets.intersection(spec['networks'])
     for name, spec in config.items():
         assert all(t not in json.dumps(spec) for k, t in tokens.items() if k != name)
+        if name not in ('import-unitools', 'access-admin'):
+            assert importer not in json.dumps(spec)
+        assert 'import-unitools' not in spec.get('depends_on', {})
+    job = config['import-unitools']
+    assert job['profiles'] == ['tools'] and set(job['depends_on']) == {'postgres'}
+    assert job['environment'] == dict(PGHOST='postgres', PGDATABASE='eda',
+                                      PGUSER='eda_recipe_import', PGPASSWORD=importer)
+    mount, = job['volumes']
+    assert job['read_only'] and mount['type'] == 'bind' and mount['read_only']
+    assert mount['target'] == '/input/unitools-recipes-v1.json'
+    assert not mount.get('bind', {}).get('create_host_path', False)
+    assert admin not in json.dumps(job)
     for service, own in passwords.items():
         spec = config[service]
         settings = spec['environment']
