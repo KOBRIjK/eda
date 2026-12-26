@@ -1,0 +1,216 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Eda · Предпросмотр одной порции · v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["catalog", "cases"],
+  "properties": {
+    "catalog": {"$ref": "#/$defs/catalog"},
+    "cases": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["request", "response"],
+        "properties": {
+          "request": {"$ref": "#/$defs/request"},
+          "response": {"$ref": "#/$defs/response"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "text": {"type": "string", "pattern": "\\S"},
+    "positiveInteger": {"type": "integer", "minimum": 1},
+    "amount": {"type": "string", "pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,6})?$"},
+    "optionalAmount": {"anyOf": [{"$ref": "#/$defs/amount"}, {"type": "null"}]},
+    "positive": {"$ref": "#/$defs/amount", "pattern": "[1-9]"},
+    "delta": {"type": "string", "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]{1,6})?$"},
+    "unit": {"enum": ["g", "ml", "pcs", "pack"]},
+    "version": {
+      "type": "object",
+      "required": ["schema_version", "input_version"],
+      "properties": {
+        "schema_version": {"const": 1},
+        "input_version": {"$ref": "#/$defs/text"}
+      }
+    },
+    "nutrients": {
+      "type": "object",
+      "required": ["calories_kcal", "protein_g", "fat_g", "carbs_g"],
+      "properties": {
+        "calories_kcal": {"$ref": "#/$defs/amount"},
+        "protein_g": {"$ref": "#/$defs/amount"},
+        "fat_g": {"$ref": "#/$defs/amount"},
+        "carbs_g": {"$ref": "#/$defs/amount"}
+      }
+    },
+    "totals": {"$ref": "#/$defs/nutrients", "unevaluatedProperties": false},
+    "deviation": {
+      "type": "object",
+      "required": ["calories_kcal", "protein_g", "fat_g", "carbs_g"],
+      "propertyNames": {"enum": ["calories_kcal", "protein_g", "fat_g", "carbs_g"]},
+      "additionalProperties": {"$ref": "#/$defs/delta"}
+    },
+    "label": {
+      "$ref": "#/$defs/nutrients",
+      "unevaluatedProperties": false,
+      "required": ["basis_quantity", "unit", "source", "estimated"],
+      "properties": {
+        "basis_quantity": {"const": "100"},
+        "unit": {"const": "g"},
+        "source": {"$ref": "#/$defs/text"},
+        "estimated": {"type": "boolean"}
+      }
+    },
+    "lot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stock_id", "revision", "quantity", "unit"],
+      "properties": {
+        "stock_id": {"$ref": "#/$defs/text"},
+        "revision": {"$ref": "#/$defs/positiveInteger"},
+        "quantity": {"$ref": "#/$defs/optionalAmount"},
+        "unit": {"$ref": "#/$defs/unit"}
+      }
+    },
+    "option": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["option_id", "ingredient_id", "name", "state", "weighing_basis",
+                   "food_id", "food_revision", "product_id", "product_revision", "lots",
+                   "unit", "grams_per_unit", "nutrition"],
+      "properties": {
+        "option_id": {"$ref": "#/$defs/text"},
+        "ingredient_id": {"$ref": "#/$defs/text"},
+        "name": {"$ref": "#/$defs/text"},
+        "state": {"$ref": "#/$defs/text"},
+        "weighing_basis": {"enum": ["before_cooking", "after_cooking", "as_served"]},
+        "food_id": {"type": "string", "format": "uuid"},
+        "food_revision": {"$ref": "#/$defs/positiveInteger"},
+        "product_id": {"anyOf": [{"$ref": "#/$defs/text"}, {"type": "null"}]},
+        "product_revision": {"anyOf": [{"$ref": "#/$defs/positiveInteger"}, {"type": "null"}]},
+        "lots": {"type": "array", "items": {"$ref": "#/$defs/lot"}, "uniqueItems": true},
+        "unit": {"$ref": "#/$defs/unit"},
+        "grams_per_unit": {"anyOf": [{"$ref": "#/$defs/positive"}, {"type": "null"}]},
+        "nutrition": {"$ref": "#/$defs/label"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"product_id": {"type": "null"}}},
+          "then": {"properties": {"product_revision": {"type": "null"}, "lots": {"maxItems": 0}}},
+          "else": {"properties": {"product_revision": {"$ref": "#/$defs/positiveInteger"}}}
+        },
+        {
+          "if": {"properties": {"unit": {"const": "g"}}},
+          "then": {"properties": {"grams_per_unit": {"const": "1"}}}
+        }
+      ]
+    },
+    "catalog": {
+      "$ref": "#/$defs/version",
+      "unevaluatedProperties": false,
+      "required": ["options"],
+      "properties": {
+        "options": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/option"}}
+      }
+    },
+    "line": {
+      "type": "object",
+      "required": ["line_id", "quantity", "unit", "grams", "pinned"],
+      "properties": {
+        "line_id": {"$ref": "#/$defs/text"},
+        "quantity": {"$ref": "#/$defs/optionalAmount"},
+        "unit": {"$ref": "#/$defs/unit"},
+        "grams": {"$ref": "#/$defs/optionalAmount"},
+        "pinned": {"type": "boolean"}
+      }
+    },
+    "requestedLine": {
+      "$ref": "#/$defs/line",
+      "unevaluatedProperties": false,
+      "required": ["option_id", "min", "max", "step"],
+      "properties": {
+        "option_id": {"$ref": "#/$defs/text"},
+        "min": {"$ref": "#/$defs/amount"},
+        "max": {"$ref": "#/$defs/amount"},
+        "step": {"$ref": "#/$defs/positive"}
+      }
+    },
+    "ingredient": {
+      "$ref": "#/$defs/line",
+      "unevaluatedProperties": false,
+      "required": ["option"],
+      "properties": {
+        "quantity": {"$ref": "#/$defs/positive"},
+        "grams": {"$ref": "#/$defs/positive"},
+        "option": {"$ref": "#/$defs/option"}
+      }
+    },
+    "request": {
+      "$ref": "#/$defs/version",
+      "unevaluatedProperties": false,
+      "required": ["request_id", "operation", "date", "meal", "targets", "max_calories_kcal",
+                   "time_limit_ms", "ingredients"],
+      "properties": {
+        "request_id": {"$ref": "#/$defs/text"},
+        "operation": {"enum": ["select", "replace"]},
+        "date": {"type": "string", "format": "date"},
+        "meal": {"$ref": "#/$defs/text"},
+        "targets": {"$ref": "#/$defs/totals"},
+        "max_calories_kcal": {"$ref": "#/$defs/optionalAmount"},
+        "time_limit_ms": {"$ref": "#/$defs/positiveInteger"},
+        "ingredients": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/requestedLine"}}
+      },
+      "if": {"properties": {"operation": {"const": "replace"}}},
+      "then": {
+        "required": ["previous_request_id", "replace_line_id"],
+        "properties": {
+          "previous_request_id": {"$ref": "#/$defs/text"},
+          "replace_line_id": {"$ref": "#/$defs/text"}
+        }
+      }
+    },
+    "dish": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "ingredients", "nutrition", "deviation"],
+      "properties": {
+        "name": {"$ref": "#/$defs/text"},
+        "ingredients": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/ingredient"}},
+        "nutrition": {"$ref": "#/$defs/totals"},
+        "deviation": {"$ref": "#/$defs/deviation"}
+      }
+    },
+    "issue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field", "message", "suggestion"],
+      "properties": {
+        "line_id": {"$ref": "#/$defs/text"},
+        "field": {"$ref": "#/$defs/text"},
+        "message": {"$ref": "#/$defs/text"},
+        "suggestion": {"$ref": "#/$defs/text"}
+      }
+    },
+    "response": {
+      "$ref": "#/$defs/version",
+      "unevaluatedProperties": false,
+      "required": ["request_id", "status"],
+      "properties": {
+        "request_id": {"$ref": "#/$defs/text"},
+        "status": {"enum": ["ok", "missing_data", "infeasible", "timeout"]}
+      },
+      "if": {"properties": {"status": {"const": "ok"}}},
+      "then": {
+        "required": ["dish"],
+        "properties": {"dish": {"$ref": "#/$defs/dish"}}
+      },
+      "else": {
+        "required": ["issues"],
+        "properties": {"issues": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/issue"}}}
+      }
+    }
+  }
+}

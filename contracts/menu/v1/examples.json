@@ -1,0 +1,265 @@
+{
+  "catalog": {
+    "schema_version": 1, "input_version": "demo-01",
+    "options": [
+      {
+        "option_id": "dry", "ingredient_id": "rice",
+        "name": "Рис сухой",
+        "state": "dry", "weighing_basis": "before_cooking",
+        "food_id": "00000000-0000-4000-8000-000000000001", "food_revision": 2,
+        "product_id": "my-rice", "product_revision": 3,
+        "lots": [
+          {"stock_id": "lot-a", "revision": 4, "quantity": "25", "unit": "g"},
+          {"stock_id": "lot-b", "revision": 2, "quantity": "120", "unit": "g"}
+        ],
+        "unit": "g", "grams_per_unit": "1",
+        "nutrition": {
+          "basis_quantity": "100", "unit": "g", "calories_kcal": "350", "protein_g": "7.2", "fat_g": "0.8",
+          "carbs_g": "78.5", "source": "Тестовая карточка · сухой рис", "estimated": false
+        }
+      },
+      {
+        "option_id": "boiled", "ingredient_id": "rice",
+        "name": "Рис отварной",
+        "state": "boiled", "weighing_basis": "after_cooking",
+        "food_id": "00000000-0000-4000-8000-000000000002", "food_revision": 1,
+        "product_id": null, "product_revision": null, "lots": [], "unit": "g", "grams_per_unit": "1",
+        "nutrition": {
+          "basis_quantity": "100", "unit": "g", "calories_kcal": "130", "protein_g": "2.7", "fat_g": "0.3",
+          "carbs_g": "28.2", "source": "Тестовая карточка · отварной рис", "estimated": false
+        }
+      },
+      {
+        "option_id": "egg-weighed", "ingredient_id": "egg",
+        "name": "Яйцо без скорлупы",
+        "state": "raw", "weighing_basis": "before_cooking",
+        "food_id": "00000000-0000-4000-8000-000000000003", "food_revision": 1,
+        "product_id": "my-egg", "product_revision": 5, "lots": [], "unit": "pcs", "grams_per_unit": "50",
+        "nutrition": {"basis_quantity": "100", "unit": "g", "calories_kcal": "143", "protein_g": "12.6", "fat_g": "9.5", "carbs_g": "0.7", "source": "Тестовая карточка · яйцо", "estimated": false}
+      },
+      {
+        "option_id": "egg-unweighed", "ingredient_id": "egg",
+        "name": "Яйцо без скорлупы",
+        "state": "raw", "weighing_basis": "before_cooking",
+        "food_id": "00000000-0000-4000-8000-000000000003", "food_revision": 1,
+        "product_id": null, "product_revision": null, "lots": [], "unit": "pcs", "grams_per_unit": null,
+        "nutrition": {"basis_quantity": "100", "unit": "g", "calories_kcal": "143", "protein_g": "12.6", "fat_g": "9.5", "carbs_g": "0.7", "source": "Тестовая карточка · яйцо", "estimated": false}
+      },
+      {
+        "option_id": "oil", "ingredient_id": "sunflower-oil",
+        "name": "Масло подсолнечное",
+        "state": "refined", "weighing_basis": "as_served",
+        "food_id": "00000000-0000-4000-8000-000000000004", "food_revision": 1,
+        "product_id": "my-oil", "product_revision": 1, "lots": [], "unit": "g", "grams_per_unit": "1",
+        "nutrition": {"basis_quantity": "100", "unit": "g", "calories_kcal": "900", "protein_g": "0", "fat_g": "100", "carbs_g": "0", "source": "Тестовая карточка · масло", "estimated": false}
+      }
+    ]
+  },
+  "cases": {
+    "select": {
+      "request": {
+        "schema_version": 1, "input_version": "demo-01",
+        "request_id": "preview-1", "operation": "select", "date": "2026-12-28", "meal": "Обед",
+        "targets": {"calories_kcal": "375", "protein_g": "11", "fat_g": "15", "carbs_g": "47"},
+        "max_calories_kcal": "400", "time_limit_ms": 1000,
+        "ingredients": [
+          {"line_id": "side", "option_id": "dry", "quantity": "55", "unit": "g", "grams": "55", "min": "40", "max": "80", "step": "5", "pinned": false},
+          {"line_id": "protein", "option_id": "egg-weighed", "quantity": "1", "unit": "pcs", "grams": "50", "min": "1", "max": "2", "step": "1", "pinned": true},
+          {"line_id": "fat", "option_id": "oil", "quantity": "10", "unit": "g", "grams": "10", "min": "0", "max": "15", "step": "1", "pinned": true}
+        ]
+      },
+      "response": {
+        "schema_version": 1, "input_version": "demo-01",
+        "request_id": "preview-1", "status": "ok",
+        "dish": {
+          "name": "Рис с яйцом и маслом",
+          "ingredients": [
+            {
+              "line_id": "side", "quantity": "60", "unit": "g", "grams": "60", "pinned": false,
+              "option": {
+                "option_id": "dry", "ingredient_id": "rice",
+                "name": "Рис сухой",
+                "state": "dry", "weighing_basis": "before_cooking",
+                "food_id": "00000000-0000-4000-8000-000000000001", "food_revision": 2,
+                "product_id": "my-rice", "product_revision": 3,
+                "lots": [
+                  {"stock_id": "lot-a", "revision": 4, "quantity": "25", "unit": "g"},
+                  {"stock_id": "lot-b", "revision": 2, "quantity": "120", "unit": "g"}
+                ],
+                "unit": "g", "grams_per_unit": "1",
+                "nutrition": {
+                  "basis_quantity": "100", "unit": "g", "calories_kcal": "350", "protein_g": "7.2",
+                  "fat_g": "0.8", "carbs_g": "78.5", "source": "Тестовая карточка · сухой рис",
+                  "estimated": false
+                }
+              }
+            },
+            {
+              "line_id": "protein", "quantity": "1", "unit": "pcs", "grams": "50", "pinned": true,
+              "option": {
+                "option_id": "egg-weighed", "ingredient_id": "egg",
+                "name": "Яйцо без скорлупы",
+                "state": "raw", "weighing_basis": "before_cooking",
+                "food_id": "00000000-0000-4000-8000-000000000003", "food_revision": 1,
+                "product_id": "my-egg", "product_revision": 5, "lots": [], "unit": "pcs",
+                "grams_per_unit": "50",
+                "nutrition": {"basis_quantity": "100", "unit": "g", "calories_kcal": "143", "protein_g": "12.6", "fat_g": "9.5", "carbs_g": "0.7", "source": "Тестовая карточка · яйцо", "estimated": false}
+              }
+            },
+            {
+              "line_id": "fat", "quantity": "10", "unit": "g", "grams": "10", "pinned": true,
+              "option": {
+                "option_id": "oil", "ingredient_id": "sunflower-oil",
+                "name": "Масло подсолнечное",
+                "state": "refined", "weighing_basis": "as_served",
+                "food_id": "00000000-0000-4000-8000-000000000004", "food_revision": 1,
+                "product_id": "my-oil", "product_revision": 1, "lots": [], "unit": "g",
+                "grams_per_unit": "1",
+                "nutrition": {"basis_quantity": "100", "unit": "g", "calories_kcal": "900", "protein_g": "0", "fat_g": "100", "carbs_g": "0", "source": "Тестовая карточка · масло", "estimated": false}
+              }
+            }
+          ],
+          "nutrition": {"calories_kcal": "371.5", "protein_g": "10.6", "fat_g": "15.2", "carbs_g": "47.5"},
+          "deviation": {"calories_kcal": "-3.5", "protein_g": "-0.4", "fat_g": "0.2", "carbs_g": "0.5"}
+        }
+      }
+    },
+    "replace": {
+      "request": {
+        "schema_version": 1, "input_version": "demo-01",
+        "request_id": "preview-2", "operation": "replace", "date": "2026-12-28", "meal": "Обед",
+        "targets": {"calories_kcal": "375", "protein_g": "11", "fat_g": "15", "carbs_g": "47"},
+        "max_calories_kcal": "400", "time_limit_ms": 1000,
+        "ingredients": [
+          {"line_id": "side", "option_id": "boiled", "quantity": "160", "unit": "g", "grams": "160", "min": "120", "max": "220", "step": "5", "pinned": false},
+          {"line_id": "protein", "option_id": "egg-weighed", "quantity": "1", "unit": "pcs", "grams": "50", "min": "1", "max": "2", "step": "1", "pinned": true},
+          {"line_id": "fat", "option_id": "oil", "quantity": "10", "unit": "g", "grams": "10", "min": "0", "max": "15", "step": "1", "pinned": true}
+        ],
+        "previous_request_id": "preview-1", "replace_line_id": "side"
+      },
+      "response": {
+        "schema_version": 1, "input_version": "demo-01",
+        "request_id": "preview-2", "status": "ok",
+        "dish": {
+          "name": "Рис с яйцом и маслом",
+          "ingredients": [
+            {
+              "line_id": "side", "quantity": "165", "unit": "g", "grams": "165", "pinned": false,
+              "option": {
+                "option_id": "boiled", "ingredient_id": "rice",
+                "name": "Рис отварной",
+                "state": "boiled", "weighing_basis": "after_cooking",
+                "food_id": "00000000-0000-4000-8000-000000000002", "food_revision": 1,
+                "product_id": null, "product_revision": null, "lots": [], "unit": "g",
+                "grams_per_unit": "1",
+                "nutrition": {
+                  "basis_quantity": "100", "unit": "g", "calories_kcal": "130", "protein_g": "2.7",
+                  "fat_g": "0.3", "carbs_g": "28.2", "source": "Тестовая карточка · отварной рис",
+                  "estimated": false
+                }
+              }
+            },
+            {
+              "line_id": "protein", "quantity": "1", "unit": "pcs", "grams": "50", "pinned": true,
+              "option": {
+                "option_id": "egg-weighed", "ingredient_id": "egg",
+                "name": "Яйцо без скорлупы",
+                "state": "raw", "weighing_basis": "before_cooking",
+                "food_id": "00000000-0000-4000-8000-000000000003", "food_revision": 1,
+                "product_id": "my-egg", "product_revision": 5, "lots": [], "unit": "pcs",
+                "grams_per_unit": "50",
+                "nutrition": {"basis_quantity": "100", "unit": "g", "calories_kcal": "143", "protein_g": "12.6", "fat_g": "9.5", "carbs_g": "0.7", "source": "Тестовая карточка · яйцо", "estimated": false}
+              }
+            },
+            {
+              "line_id": "fat", "quantity": "10", "unit": "g", "grams": "10", "pinned": true,
+              "option": {
+                "option_id": "oil", "ingredient_id": "sunflower-oil",
+                "name": "Масло подсолнечное",
+                "state": "refined", "weighing_basis": "as_served",
+                "food_id": "00000000-0000-4000-8000-000000000004", "food_revision": 1,
+                "product_id": "my-oil", "product_revision": 1, "lots": [], "unit": "g",
+                "grams_per_unit": "1",
+                "nutrition": {"basis_quantity": "100", "unit": "g", "calories_kcal": "900", "protein_g": "0", "fat_g": "100", "carbs_g": "0", "source": "Тестовая карточка · масло", "estimated": false}
+              }
+            }
+          ],
+          "nutrition": {"calories_kcal": "376.0", "protein_g": "10.8", "fat_g": "15.2", "carbs_g": "46.9"},
+          "deviation": {"calories_kcal": "1.0", "protein_g": "-0.2", "fat_g": "0.2", "carbs_g": "-0.1"}
+        }
+      }
+    },
+    "missing_data": {
+      "request": {
+        "schema_version": 1, "input_version": "demo-01",
+        "request_id": "preview-3", "operation": "select", "date": "2026-12-28", "meal": "Обед",
+        "targets": {"calories_kcal": "375", "protein_g": "11", "fat_g": "15", "carbs_g": "47"},
+        "max_calories_kcal": "400", "time_limit_ms": 1000,
+        "ingredients": [
+          {"line_id": "side", "option_id": "dry", "quantity": "55", "unit": "g", "grams": "55", "min": "40", "max": "80", "step": "5", "pinned": false},
+          {"line_id": "protein", "option_id": "egg-unweighed", "quantity": "1", "unit": "pcs", "grams": null, "min": "1", "max": "2", "step": "1", "pinned": true},
+          {"line_id": "fat", "option_id": "oil", "quantity": "0", "unit": "g", "grams": "0", "min": "0", "max": "15", "step": "1", "pinned": true}
+        ]
+      },
+      "response": {
+        "schema_version": 1, "input_version": "demo-01",
+        "request_id": "preview-3", "status": "missing_data",
+        "issues": [
+          {
+            "line_id": "protein", "field": "grams",
+            "message": "Указано одно яйцо, но неизвестна масса без скорлупы. КБЖУ даны на 100 г.",
+            "suggestion": "Взвесьте яйцо без скорлупы и укажите массу в граммах или выберите продукт с известной массой штуки."
+          }
+        ]
+      }
+    },
+    "infeasible": {
+      "request": {
+        "schema_version": 1, "input_version": "demo-01",
+        "request_id": "preview-4", "operation": "select", "date": "2026-12-28", "meal": "Обед",
+        "targets": {"calories_kcal": "375", "protein_g": "11", "fat_g": "15", "carbs_g": "47"},
+        "max_calories_kcal": "80", "time_limit_ms": 1000,
+        "ingredients": [
+          {"line_id": "side", "option_id": "dry", "quantity": "55", "unit": "g", "grams": "55", "min": "40", "max": "80", "step": "5", "pinned": false},
+          {"line_id": "protein", "option_id": "egg-weighed", "quantity": "1", "unit": "pcs", "grams": "50", "min": "1", "max": "2", "step": "1", "pinned": true},
+          {"line_id": "fat", "option_id": "oil", "quantity": "10", "unit": "g", "grams": "10", "min": "0", "max": "15", "step": "1", "pinned": true}
+        ]
+      },
+      "response": {
+        "schema_version": 1, "input_version": "demo-01",
+        "request_id": "preview-4", "status": "infeasible",
+        "issues": [
+          {
+            "line_id": "fat", "field": "max_calories_kcal",
+            "message": "Только закреплённые 10 г масла дают 90 ккал при лимите 80 ккал на всё блюдо.",
+            "suggestion": "Увеличьте лимит на порцию или измените закреплённые количества и границы порций."
+          }
+        ]
+      }
+    },
+    "timeout": {
+      "request": {
+        "schema_version": 1, "input_version": "demo-01",
+        "request_id": "preview-5", "operation": "select", "date": "2026-12-28", "meal": "Обед",
+        "targets": {"calories_kcal": "375", "protein_g": "11", "fat_g": "15", "carbs_g": "47"},
+        "max_calories_kcal": "400", "time_limit_ms": 1,
+        "ingredients": [
+          {"line_id": "side", "option_id": "dry", "quantity": "55", "unit": "g", "grams": "55", "min": "40", "max": "80", "step": "5", "pinned": false},
+          {"line_id": "protein", "option_id": "egg-weighed", "quantity": "1", "unit": "pcs", "grams": "50", "min": "1", "max": "2", "step": "1", "pinned": true},
+          {"line_id": "fat", "option_id": "oil", "quantity": "10", "unit": "g", "grams": "10", "min": "0", "max": "15", "step": "1", "pinned": true}
+        ]
+      },
+      "response": {
+        "schema_version": 1, "input_version": "demo-01",
+        "request_id": "preview-5", "status": "timeout",
+        "issues": [
+          {
+            "field": "time_limit_ms",
+            "message": "За 1 мс не удалось найти и проверить порцию. Совместимость условий пока неизвестна.",
+            "suggestion": "Повторите расчёт с большим лимитом времени или сузьте диапазон массы гарнира."
+          }
+        ]
+      }
+    }
+  }
+}

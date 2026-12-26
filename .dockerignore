@@ -1,6 +1,8 @@
 # Only reviewed build inputs, including files used by identity's test mounts.
 # New modules must be added explicitly. No captures, traces or local settings.
 **
+!contracts/menu/v1/schema.json
+!contracts/menu/v1/examples.json
 !docker/requirements.txt
 !fatsecret-connector/README.md
 !fatsecret-connector/pyproject.toml
@@ -57,6 +59,7 @@
 !tests/test_access.py
 !tests/test_lavka_owner.py
 !tests/test_local_mcp.py
+!tests/test_menu_contract.py
 !tests/test_mcp_roles.py
 !tests/test_personal.py
 !tests/test_stack.py
