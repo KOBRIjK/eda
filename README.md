@@ -911,6 +911,51 @@ JSONL содержит одну запись на исходную строку 
   его установить однозначно. [Тестовые примеры](tests/test_recipe_lines.py)
   входят в проверки общего образа.
 
+### Сверка ингредиентов UniTools с Eda
+
+После импорта D1 используйте роль импорта и тот же файл. [Сверка D3](shared/eda_recipe_mapping.py)
+повторяет разбор D2 в режиме чтения и использует версию словаря K1 из общего образа.
+Ей не нужен доступ к профилям и личным продуктам. Схема PostgreSQL не меняется.
+Для сверки [100 самых частых ID](shared/unitools/README.md) выполните из корня проекта
+
+```powershell
+docker compose build pantry
+if ($LASTEXITCODE) { throw 'Build failed' }
+$dir = New-Item -ItemType Directory -Force -Path ./data/analysis
+$volume = "$($dir.FullName):/output"
+docker compose run --rm --no-deps -v $volume import-unitools match --export /output/D3-audit.zip
+if ($LASTEXITCODE) { throw 'Review failed' }
+```
+
+Файл `report.json` содержит версии и охват с числителями и знаменателями.
+В `top.jsonl` приведены частоты и итоги сверки по ID, в `lines.jsonl` сохранены
+все строки D2 с решениями `confirmed`, `rejected` и `review`. В `review.jsonl`
+вынесены нерешённые понятия и точные граммовки с вопросами по форме или массе.
+Поле `reason` объясняет решение по подписи, `mapping_review` задаёт предмет сверки,
+`mapping_exclusions` перечисляет препятствия для расчёта пропорций.
+Без `--export` команда выводит только сводку. В кабинете с поддержкой D3
+администратор может найти решения по ID, например `pepper`, в «Кулинарных группах».
+
+Проверьте отчёт и отдельно опубликуйте подтверждённые связи. Укажите
+`mapping_version` именно из проверенного отчёта. Команда пересчитывает версию
+и при несовпадении завершает работу до создания файла. Обе команды требуют
+нового имени архива и не перезаписывают прежние выгрузки.
+
+```powershell
+$version = Read-Host 'mapping_version из проверенного отчёта'
+docker compose run --rm --no-deps -v $volume import-unitools publish --expected-version $version --export /output/D3-verified.zip
+if ($LASTEXITCODE) { throw 'Publication failed' }
+```
+
+Архив содержит `report.json` и подтверждённые строки для сочетаний
+(`combinations.jsonl`, 2 360 из 4 953), с точными граммовками
+(`measured.jsonl`, 692 из 1 898) и с подходящей формой для проверки пропорций
+(`proportions.jsonl`, 2 из 160). Обе последние строки из разных блюд.
+В обоих архивах `recipes.jsonl` перечисляет все 501 блюдо, версию сопоставлений,
+идентификатор семейства и уникальные понятия. Для разбиения используйте
+457 семейств целиком. Данные и выгрузки распространяются на условиях CC BY-SA 4.0
+с указанием [UniTools — theunitools.com](https://theunitools.com/en/data).
+
 ## Шаблоны рецептов и порции
 
 Meals и общий MCP с доступом к данным профиля поддерживают пять инструментов личных рецептов.

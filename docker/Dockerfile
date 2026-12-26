@@ -18,7 +18,8 @@ COPY shared/eda_culinary.py /app/
 COPY shared/culinary/forms.csv shared/culinary/groups.csv shared/culinary/ingredients.csv /app/culinary/
 COPY shared/eda_mail.py shared/eda_registration.py /app/
 COPY shared/eda_menu_preferences.py shared/eda_menu_profile.py shared/eda_nutrition_goals.py /app/
-COPY shared/eda_recipe_lines.py /app/
+COPY shared/eda_recipe_lines.py shared/eda_recipe_mapping.py /app/
+COPY shared/unitools/decisions.csv shared/unitools/families.csv shared/unitools/README.md /app/unitools/
 COPY shared/eda_recipes.py shared/eda_unitools.py /app/
 COPY shared/eda_shopping.py /app/
 COPY yandex-lavka-mcp/scripts/import_cookies.py /sources/lavka/scripts/

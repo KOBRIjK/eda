@@ -134,8 +134,8 @@ def load(path, dsn='', schema=SCHEMA):
     return dict(status='imported' if inserted else 'already_imported', recipes=len(rows), lines=lines)
 
 
-def analyze(path, dsn='', schema=SCHEMA, export=None):
-    from eda_recipe_lines import analyze_lines, write_archive
+def _analyze(path, dsn, schema):
+    from eda_recipe_lines import analyze_lines
 
     _, header, recipes = _read(path)
     key = SOURCE, VERSION
@@ -152,9 +152,14 @@ def analyze(path, dsn='', schema=SCHEMA, export=None):
     source = dict(source_id=SOURCE, version=VERSION, revision=REVISION, sha256=SHA256, source_url=URL,
                   attribution=header['attribution'], license=header['license'], license_url=header['licenseUrl'])
     try:
-        report, samples = analyze_lines(source, rows, originals)
+        return analyze_lines(source, rows, originals)
     except ValueError:
         raise ImportFailure('stored_data_mismatch') from None
+
+
+def _export(export, report, samples):
+    from eda_recipe_lines import write_archive
+
     if export is not None:
         try:
             write_archive(export, report, samples)
@@ -165,15 +170,42 @@ def analyze(path, dsn='', schema=SCHEMA, export=None):
     return report
 
 
+def analyze(path, dsn='', schema=SCHEMA, export=None):
+    return _export(export, *_analyze(path, dsn, schema))
+
+
+def match(path, dsn='', schema=SCHEMA, export=None, *, expected_version=None):
+    from eda_recipe_mapping import match as review
+
+    source, samples = _analyze(path, dsn, schema)
+    try:
+        report, audit, verified = review(source, samples['lines'])
+    except (OSError, ValueError, KeyError) as error:
+        raise ImportFailure('invalid_mapping_snapshot') from error
+    if expected_version is None:
+        return _export(export, report, audit)
+    if expected_version != report['mapping_version']:
+        raise ImportFailure('mapping_version_conflict')
+    if export is None:
+        raise ImportFailure('export_required')
+    return _export(export, dict(report, status='published'), verified)
+
+
 def main(argv=()):
     cli = argparse.ArgumentParser()
     commands = cli.add_subparsers(dest='command')
     commands.add_parser('analyze').add_argument('--export', type=Path)
+    commands.add_parser('match').add_argument('--export', type=Path)
+    publish = commands.add_parser('publish')
+    publish.add_argument('--expected-version', required=True)
+    publish.add_argument('--export', type=Path, required=True)
     args = cli.parse_args(argv)
     report = dict(source=SOURCE, version=VERSION, status='failed')
     try:
         if args.command == 'analyze':
             report = analyze(INPUT, export=args.export)
+        elif args.command in ('match', 'publish'):
+            report = match(INPUT, export=args.export, expected_version=getattr(args, 'expected_version', None))
         else:
             report.update(load(INPUT))
     except ImportFailure as error:

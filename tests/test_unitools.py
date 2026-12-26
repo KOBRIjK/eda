@@ -178,10 +178,51 @@ def test_analyze_command_never_falls_back_to_import(snapshot, monkeypatch, capsy
     monkeypatch.setattr(job, 'load', unexpected)
     monkeypatch.setattr(psycopg, 'connect', unexpected)
     snapshot.path.write_bytes(b'private-value')
-    assert job.main(['analyze']) == 1
-    result = capsys.readouterr()
-    assert not result.err and 'private-value' not in result.out
-    assert json.loads(result.out)['error'] == 'checksum_mismatch'
+    for command in [['analyze'], ['match'], ['publish', '--expected-version', 'x', '--export', 'x.zip']]:
+        assert job.main(command) == 1
+        result = capsys.readouterr()
+        assert not result.err and 'private-value' not in result.out
+        assert json.loads(result.out)['error'] == 'checksum_mismatch'
+
+
+def test_mapping_rechecks_snapshot_and_version_before_publishing(snapshot, target, monkeypatch, tmp_path):
+    import eda_recipe_mapping as mapping
+
+    args = snapshot.path, target.dsn, target.schema
+    with pytest.raises(job.ImportFailure, match='version_conflict'):
+        job.match(*args)
+    job.load(*args)
+    with pytest.raises(job.ImportFailure, match='invalid_mapping_snapshot'):
+        job.match(*args)
+
+    def check(c, schema):
+        assert c.execute('SHOW transaction_read_only').fetchone() == ('on',)
+        corpus.check_login(c, schema)
+
+    rules = [dict(ingredient_id='seed', names='Семена', note='', status='confirmed',
+                  concept_id='sesame', form_id='', reason='Проверено в фикстуре')]
+    monkeypatch.setattr(mapping, 'REVIEWED', (job.SOURCE, job.VERSION, job.SHA256, 1))
+    monkeypatch.setattr(mapping, '_read', lambda f: rules if f == 'decisions.csv' else [])
+    monkeypatch.setattr(job, 'check_login', check)
+    audit, published = tmp_path / 'audit.zip', tmp_path / 'verified.zip'
+    version = job.match(*args, export=audit)['mapping_version']
+    rules[0]['reason'] = 'Изменённая сверка'
+    with pytest.raises(job.ImportFailure, match='mapping_version_conflict'):
+        job.match(*args, export=published, expected_version=version)
+    assert not published.exists()
+    current = job.match(*args)['mapping_version']
+    assert current != version
+    report = job.match(*args, export=published, expected_version=current)
+    assert report['status'] == 'published'
+    with ZipFile(audit) as z:
+        assert 'review.jsonl' in z.namelist() and 'combinations.jsonl' not in z.namelist()
+    with ZipFile(published) as z:
+        assert set(z.namelist()) == {'report.json', 'recipes.jsonl', 'combinations.jsonl',
+                                    'measured.jsonl', 'proportions.jsonl'}
+        assert len(z.read('combinations.jsonl').splitlines()) == 3
+        assert not z.read('proportions.jsonl')
+    with pytest.raises(job.ImportFailure, match='export_exists'):
+        job.match(*args, export=published, expected_version=current)
 
 
 def test_importer_isolated_from_personal_data(db, target, snapshot):
