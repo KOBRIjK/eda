@@ -4,6 +4,7 @@ from pathlib import Path
 
 from psycopg import sql
 
+from eda_culinary import install_culinary
 from eda_invites import access_role
 from eda_users import local_owner
 
@@ -236,6 +237,7 @@ def enable_products(c, role):
         REVOKE ALL ON FUNCTION {s}.eda_bind_product() FROM PUBLIC;
     """).format(s=schema, login=sql.Identifier(role)))
     install_catalog(c, schema, sql.Identifier(role))
+    install_culinary(c, schema, sql.Identifier(role))
     enable_diet_catalog(c, role)
     for table in ('stock', 'meal_ingredients'):
         fk = table + '_profile_product_fkey'
