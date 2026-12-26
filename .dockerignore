@@ -52,6 +52,7 @@
 !shared/eda_menu_profile.py
 !shared/eda_mcp_roles.py
 !shared/eda_recipes.py
+!shared/eda_shopping.py
 !shared/eda_unitools.py
 !shared/eda_oauth.py
 !shared/eda_products.py
@@ -66,6 +67,7 @@
 !tests/test_menu_contract.py
 !tests/test_menu_preferences.py
 !tests/test_mcp_roles.py
+!tests/test_shopping.py
 !tests/test_unitools.py
 !tests/test_personal.py
 !tests/test_stack.py
