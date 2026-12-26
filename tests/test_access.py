@@ -676,6 +676,8 @@ def test_authenticated_pantry_and_meals(access, monkeypatch):
             assert c.execute("""SELECT to_regclass('eda_food_preferences'), to_regclass('eda_food_choices'),
                                to_regclass('products')""").fetchone() == (None, None, None)
         assert await call(a, 'get_food_preferences') == {'available': False}
+        unavailable = await call(a, 'preview_recipe_variants', template_id='poultry')
+        assert unavailable['status'] == 'missing_data' and unavailable['issues'][0]['field'] == 'catalog'
         # Minimal fixture for the optional eda-web schema. Never expose rows without RLS.
         with psycopg.connect(d.admin) as c:
             c.execute(sql.SQL("""
