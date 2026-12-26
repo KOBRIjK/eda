@@ -40,9 +40,11 @@ class Goals:
     targets: dict[str, str] = field(default_factory=dict)
     minimum: dict[str, str] = field(default_factory=dict)
     maximum: dict[str, str] = field(default_factory=dict)
+    tolerances: dict[str, str] = field(default_factory=dict)
+    revision: int = 0
 
     def __post_init__(self):
-        for values in (self.targets, self.minimum, self.maximum):
+        for values in (self.targets, self.minimum, self.maximum, self.tolerances):
             for key, value in values.items():
                 if key not in NUTRIENTS:
                     raise ValueError('Неизвестный показатель КБЖУ.')
@@ -54,7 +56,10 @@ class Goals:
         limit = request.get('max_calories_kcal')
         if limit is not None:
             maximum['calories_kcal'] = min(limit, maximum.get('calories_kcal', limit), key=_amount)
-        return Goals(targets, self.minimum.copy(), maximum)
+        return Goals(targets, self.minimum.copy(), maximum, self.tolerances.copy(), self.revision)
+
+    def bounds(self):
+        return {key: (self.minimum.get(key), self.maximum.get(key)) for key in NUTRIENTS}
 
 
 @dataclass(frozen=True)
@@ -180,7 +185,7 @@ def check_menu(profile: Profile | None, catalog, request, compositions: dict[Foo
             missing.append(_issue('grams', 'Неизвестна масса ингредиента.',
                                   'Укажите массу или подтверждённый коэффициент пересчёта.', key))
     favorites.update(mentions(profile.lists['preferences'], tags))
-    bounds = {key: (goals.minimum.get(key), goals.maximum.get(key)) for key in NUTRIENTS}
+    bounds = goals.bounds()
     for key, (lower, upper) in bounds.items():
         if lower is not None and upper is not None and Decimal(lower) > Decimal(upper):
             blocked.append(_issue(key, f'Минимум {lower} выше максимума {upper}.',

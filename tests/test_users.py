@@ -275,6 +275,8 @@ def test_transfer_and_restart(database, monkeypatch):
     sample = json.loads(Path('/contracts/menu/v1/recipes.json').read_text(encoding='utf-8'))['oatmeal']
     template = d.m.recipes.Recipe.model_validate(sample)
     recipe = d.m.save_recipe(template, 'template')
+    goals = d.m.goals.Settings(daily={'protein_g': {'minimum': '70'}})
+    saved_goals = d.m.set_nutrition_goals(goals, 0, 'goals')
     state = {'source': 'fixture'}
     eda_state.save_state('test_setting', state)
     eda_state.save_state('pantry_sqlite_import', {'digest': 'fixture'})
@@ -302,6 +304,8 @@ def test_transfer_and_restart(database, monkeypatch):
     assert d.m.get_meal(meal['id']) == meal
     assert d.m.get_recipe(recipe['id'])['template'] == sample
     assert d.m.save_recipe(template, 'template')['already_applied']
+    assert d.m.get_nutrition_goals() == dict(revision=1, settings=saved_goals['settings'])
+    assert d.m.set_nutrition_goals(goals, 0, 'goals')['already_applied']
     assert eda_state.load_state('test_setting') == state
     with pytest.raises(ValueError):
         eda_state.save_state('test_setting', {}, only_if_absent=True)

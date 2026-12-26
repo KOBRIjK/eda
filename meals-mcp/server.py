@@ -10,10 +10,11 @@ import os
 from contextlib import contextmanager
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import uuid4
 
 import psycopg
+import eda_nutrition_goals as goals
 from eda_users import bind_service, has_users, storage_connection
 from meals import recipes
 from meals.nutrition import Label, MealNutrition, NUTRIENTS, Unmeasured, portion, resolve
@@ -28,6 +29,8 @@ mcp = FastMCP('meals', host=os.environ.get('MCP_HOST', '127.0.0.1'),
               port=int(os.environ.get('MCP_PORT', '8003')), stateless_http=True,
               instructions='''Постоянное хранилище блюд и граммовок между чатами.
 Перед ответами о сохранённых блюдах читай list_meals/get_meal, не полагайся на контекст.
+Перед планированием читай get_nutrition_goals. Для разового расчёта передавай overrides без записи.
+Только по просьбе сохранить цели вызывай set_nutrition_goals с полными настройками и текущей версией.
 Сохраняй согласованные блюда через save_meals. Неизвестные граммовки — null, не угадывай.
 Шаблоны читай через list_recipes/get_recipe. Перед записью порции проверь preview_recipe.
 save_recipe меняет только шаблон, save_recipe_portion создаёт новое блюдо.
@@ -149,6 +152,7 @@ def ensure_meal_details(c):
         ADD COLUMN IF NOT EXISTS nutrition JSONB""")
     c.execute('ALTER TABLE meal_ingredients ADD COLUMN IF NOT EXISTS nutrition JSONB')
     recipes.prepare_schema(c)
+    goals.prepare_schema(c)
 
 
 def read_meal(c, meal_id):
@@ -179,6 +183,28 @@ def meals_status() -> dict:
     """Проверить постоянное хранилище блюд. Пустая база означает, что блюда ещё не сохранены."""
     with connect() as c:
         return {'database': 'PostgreSQL', 'count': c.execute('SELECT count(*) AS n FROM meals').fetchone()['n'], 'automatic_sync': False}
+
+
+@mcp.tool()
+def get_nutrition_goals(overrides: goals.Settings | None = None) -> dict:
+    """Прочитать настройки и revision профиля. overrides добавляет разовый результат effective без записи.
+    daily — за день, portion — на порцию. target и tolerance — пожелания, minimum и maximum обязательны.
+    КБЖУ и рубли задаются десятичными строками, время, число приёмов и дней — целыми числами."""
+    with connect(snapshot=True) as c:
+        return goals.read(c, overrides)
+
+
+@mcp.tool()
+def set_nutrition_goals(settings: goals.Settings, expected_revision: Annotated[int, Field(ge=0, strict=True)],
+                        operation_key: str) -> dict:
+    """Полностью заменить цели и настройки текущего профиля. Сначала прочитайте get_nutrition_goals.
+    Для первой записи expected_revision=0. Пропущенные показатели сбрасываются, {} очищает всё.
+    Для разового расчёта используйте get_nutrition_goals с overrides."""
+    if type(expected_revision) is not int or expected_revision < 0:
+        raise ValueError('Нужна актуальная неотрицательная версия целей')
+    data = goals.validate(settings.payload())
+    payload = dict(action='set_nutrition_goals', settings=data, expected_revision=expected_revision)
+    return transaction(payload, operation_key, lambda c: goals.replace(c, data, expected_revision))
 
 
 @mcp.tool()

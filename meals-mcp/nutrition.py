@@ -113,7 +113,10 @@ def portion(ingredients):
     result = portion_totals(ingredients)
     if result is None:
         return None
-    totals, estimated = result
+    return describe_portion(*result)
+
+
+def describe_portion(totals, estimated):
     return dict(rounded(totals), method='ingredients', estimated=estimated, source='По ингредиентам')
 
 

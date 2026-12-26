@@ -22,6 +22,18 @@ class PortionCheck:
         self.violations.append(issue(key, f'Для {key} требуется {expected}, получено {actual}.',
                                      'Повторите подбор с соблюдением обязательных условий.', line_id))
 
+    def check_bounds(self, totals, bounds, max_calories_kcal=None):
+        """Check exact values even in recipe previews that have no optimization targets."""
+        for key, value in totals.items():
+            minimum, maximum = bounds.get(key, (None, None))
+            if key == 'calories_kcal' and max_calories_kcal is not None:
+                if maximum is None or Decimal(max_calories_kcal) < Decimal(maximum):
+                    maximum = max_calories_kcal
+            if minimum is not None and value < Decimal(minimum):
+                self.reject(key, f'не менее {minimum}', f'{value:f}')
+            if maximum is not None and value > Decimal(maximum):
+                self.reject(key, f'не более {maximum}', f'{value:f}')
+
 
 def issue(field, message, suggestion, line_id=None):
     item = dict(field=field, message=message, suggestion=suggestion)
@@ -180,17 +192,10 @@ def _totals(check, labels, request, bounds, reported):
                                    'Проверьте массы и этикетки.'))
         return
     totals, estimated = result
+    check.check_bounds(totals, bounds, request.get('max_calories_kcal'))
     values = nutrition.rounded(totals)
     deviation = {}
-    for key, value in totals.items():
-        minimum, maximum = bounds.get(key, (None, None))
-        cap = request.get('max_calories_kcal') if key == 'calories_kcal' else None
-        if cap is not None and (maximum is None or Decimal(cap) < Decimal(maximum)):
-            maximum = cap
-        if minimum is not None and value < Decimal(minimum):
-            check.reject(key, f'не менее {minimum}', f'{value:f}')
-        if maximum is not None and value > Decimal(maximum):
-            check.reject(key, f'не более {maximum}', f'{value:f}')
+    for key in totals:
         deviation[key] = format(Decimal(values[key]) - Decimal(request['targets'][key]), 'f')
         if reported is not None:
             for field_name, expected in (('nutrition', values[key]), ('deviation', deviation[key])):

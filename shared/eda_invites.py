@@ -344,6 +344,7 @@ def enable_data(c, role=ROLE):
         GRANT UPDATE (quantity, nutrition, revision, updated_at) ON {s}.stock TO {login};
         GRANT UPDATE (result) ON {s}.operations TO {login};
         GRANT SELECT, INSERT, UPDATE (template, revision, updated_at) ON {s}.recipe_templates TO {login};
+        GRANT SELECT, INSERT (settings), UPDATE (settings, revision, updated_at) ON {s}.nutrition_goals TO {login};
         GRANT UPDATE (name, grams, date, meal, note, status, recipe, nutrition, revision, updated_at)
             ON {s}.meals TO {login};
         GRANT DELETE ON {s}.meal_ingredients TO {login}

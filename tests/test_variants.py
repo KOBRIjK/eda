@@ -9,6 +9,7 @@ import pytest
 
 from eda_culinary import decide, menu_options, recipe_cards, recipe_option
 from eda_menu_profile import current_profile
+from eda_nutrition_goals import Settings
 from eda_products import enable_diet_catalog
 from eda_users import as_user
 from meals.recipes import Selection
@@ -117,6 +118,32 @@ def test_candidates_missing_roles_and_profile_priority(profiles):
     assert not result['variants'] and any(i['line_id'] == 'fruit' and 'отклонена' in i['message']
                                           for i in result['issues'])
     assert variants(d, 'oatmeal')['variants'] == [one]
+
+
+def test_portion_limits_apply_to_full_variants_and_replacements(linked):
+    d = linked
+    before = variants(d, 'omelet')
+    settings = Settings(portion=dict(calories_kcal=dict(minimum='275', maximum='280')),
+                        daily=dict(protein_g=dict(minimum='100')))
+    with as_user(d.owner, data_dsn=d.login):
+        d.m.set_nutrition_goals(settings, 0, 'cap')
+    stale = variants(d, 'omelet', items=items(before), input_version=before['input_version'])
+    assert stale['issues'][0]['field'] == 'input_version'
+    allowed = variants(d, 'omelet')
+    assert allowed['variants'] == before['variants'][1:]
+    assert allowed['variants'][0]['nutrition']['calories_kcal'] == '278.0'
+    blocked = variants(d, 'omelet', items=items(allowed), input_version=allowed['input_version'],
+                       replacement=items(before)[1])
+    assert not blocked['variants'] and blocked['status'] == 'infeasible'
+    assert blocked['issues'][0]['field'] == 'calories_kcal'
+    assert variants(d, 'omelet', guest=True)['variants'] == before['variants']
+    # 120 g of egg and 100 g of pepper give 16.062 g of protein, displayed as 16.1.
+    assert before['variants'][0]['nutrition']['protein_g'] == '16.1'
+    with as_user(d.owner, data_dsn=d.login):
+        precise = Settings(portion=dict(protein_g=dict(minimum='16.08')))
+        d.m.set_nutrition_goals(precise, 1, 'protein')
+    rejected = variants(d, 'omelet')
+    assert not rejected['variants'] and '16.062' in rejected['issues'][0]['message']
 
 
 def test_role_replacement_and_proportions(linked):

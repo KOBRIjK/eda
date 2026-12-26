@@ -192,6 +192,275 @@
   },
   "backup_pantry": {"properties": {}, "title": "backup_pantryArguments", "type": "object"},
   "meals_status": {"properties": {}, "title": "meals_statusArguments", "type": "object"},
+  "get_nutrition_goals": {
+    "$defs": {
+      "Budget": {
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "anyOf": [{"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,2})?$", "type": "string"}, {"type": "null"}],
+            "default": null,
+            "title": "Target"
+          },
+          "minimum": {
+            "anyOf": [{"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,2})?$", "type": "string"}, {"type": "null"}],
+            "default": null,
+            "title": "Minimum"
+          },
+          "maximum": {
+            "anyOf": [{"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,2})?$", "type": "string"}, {"type": "null"}],
+            "default": null,
+            "title": "Maximum"
+          },
+          "period_days": {
+            "description": "Длительность периода бюджета в днях",
+            "maximum": 366,
+            "minimum": 1,
+            "title": "Period Days",
+            "type": "integer"
+          }
+        },
+        "required": ["period_days"],
+        "title": "Budget",
+        "type": "object"
+      },
+      "CookingMinutes": {
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "anyOf": [{"maximum": 1440, "minimum": 0, "type": "integer"}, {"type": "null"}],
+            "default": null,
+            "title": "Target"
+          },
+          "minimum": {
+            "anyOf": [{"maximum": 1440, "minimum": 0, "type": "integer"}, {"type": "null"}],
+            "default": null,
+            "title": "Minimum"
+          },
+          "maximum": {
+            "anyOf": [{"maximum": 1440, "minimum": 0, "type": "integer"}, {"type": "null"}],
+            "default": null,
+            "title": "Maximum"
+          }
+        },
+        "title": "CookingMinutes",
+        "type": "object"
+      },
+      "MealsPerDay": {
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "anyOf": [{"maximum": 24, "minimum": 1, "type": "integer"}, {"type": "null"}],
+            "default": null,
+            "title": "Target"
+          },
+          "minimum": {
+            "anyOf": [{"maximum": 24, "minimum": 1, "type": "integer"}, {"type": "null"}],
+            "default": null,
+            "title": "Minimum"
+          },
+          "maximum": {
+            "anyOf": [{"maximum": 24, "minimum": 1, "type": "integer"}, {"type": "null"}],
+            "default": null,
+            "title": "Maximum"
+          }
+        },
+        "title": "MealsPerDay",
+        "type": "object"
+      },
+      "Nutrient": {
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "anyOf": [{"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,6})?$", "type": "string"}, {"type": "null"}],
+            "default": null,
+            "title": "Target"
+          },
+          "minimum": {
+            "anyOf": [{"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,6})?$", "type": "string"}, {"type": "null"}],
+            "default": null,
+            "title": "Minimum"
+          },
+          "maximum": {
+            "anyOf": [{"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,6})?$", "type": "string"}, {"type": "null"}],
+            "default": null,
+            "title": "Maximum"
+          },
+          "tolerance": {
+            "anyOf": [{"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,6})?$", "type": "string"}, {"type": "null"}],
+            "default": null,
+            "description": "Допустимое отклонение от цели в тех же единицах",
+            "title": "Tolerance"
+          }
+        },
+        "title": "Nutrient",
+        "type": "object"
+      },
+      "Nutrition": {
+        "additionalProperties": false,
+        "properties": {
+          "calories_kcal": {"anyOf": [{"$ref": "#/$defs/Nutrient"}, {"type": "null"}], "default": null},
+          "protein_g": {"anyOf": [{"$ref": "#/$defs/Nutrient"}, {"type": "null"}], "default": null},
+          "fat_g": {"anyOf": [{"$ref": "#/$defs/Nutrient"}, {"type": "null"}], "default": null},
+          "carbs_g": {"anyOf": [{"$ref": "#/$defs/Nutrient"}, {"type": "null"}], "default": null}
+        },
+        "title": "Nutrition",
+        "type": "object"
+      },
+      "Settings": {
+        "additionalProperties": false,
+        "properties": {
+          "daily": {"anyOf": [{"$ref": "#/$defs/Nutrition"}, {"type": "null"}], "default": null},
+          "portion": {"anyOf": [{"$ref": "#/$defs/Nutrition"}, {"type": "null"}], "default": null},
+          "meals_per_day": {"anyOf": [{"$ref": "#/$defs/MealsPerDay"}, {"type": "null"}], "default": null},
+          "cooking_minutes_per_day": {"anyOf": [{"$ref": "#/$defs/CookingMinutes"}, {"type": "null"}], "default": null},
+          "budget_rub": {"anyOf": [{"$ref": "#/$defs/Budget"}, {"type": "null"}], "default": null}
+        },
+        "title": "Settings",
+        "type": "object"
+      }
+    },
+    "properties": {"overrides": {"anyOf": [{"$ref": "#/$defs/Settings"}, {"type": "null"}], "default": null}},
+    "title": "get_nutrition_goalsArguments",
+    "type": "object"
+  },
+  "set_nutrition_goals": {
+    "$defs": {
+      "Budget": {
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "anyOf": [{"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,2})?$", "type": "string"}, {"type": "null"}],
+            "default": null,
+            "title": "Target"
+          },
+          "minimum": {
+            "anyOf": [{"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,2})?$", "type": "string"}, {"type": "null"}],
+            "default": null,
+            "title": "Minimum"
+          },
+          "maximum": {
+            "anyOf": [{"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,2})?$", "type": "string"}, {"type": "null"}],
+            "default": null,
+            "title": "Maximum"
+          },
+          "period_days": {
+            "description": "Длительность периода бюджета в днях",
+            "maximum": 366,
+            "minimum": 1,
+            "title": "Period Days",
+            "type": "integer"
+          }
+        },
+        "required": ["period_days"],
+        "title": "Budget",
+        "type": "object"
+      },
+      "CookingMinutes": {
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "anyOf": [{"maximum": 1440, "minimum": 0, "type": "integer"}, {"type": "null"}],
+            "default": null,
+            "title": "Target"
+          },
+          "minimum": {
+            "anyOf": [{"maximum": 1440, "minimum": 0, "type": "integer"}, {"type": "null"}],
+            "default": null,
+            "title": "Minimum"
+          },
+          "maximum": {
+            "anyOf": [{"maximum": 1440, "minimum": 0, "type": "integer"}, {"type": "null"}],
+            "default": null,
+            "title": "Maximum"
+          }
+        },
+        "title": "CookingMinutes",
+        "type": "object"
+      },
+      "MealsPerDay": {
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "anyOf": [{"maximum": 24, "minimum": 1, "type": "integer"}, {"type": "null"}],
+            "default": null,
+            "title": "Target"
+          },
+          "minimum": {
+            "anyOf": [{"maximum": 24, "minimum": 1, "type": "integer"}, {"type": "null"}],
+            "default": null,
+            "title": "Minimum"
+          },
+          "maximum": {
+            "anyOf": [{"maximum": 24, "minimum": 1, "type": "integer"}, {"type": "null"}],
+            "default": null,
+            "title": "Maximum"
+          }
+        },
+        "title": "MealsPerDay",
+        "type": "object"
+      },
+      "Nutrient": {
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "anyOf": [{"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,6})?$", "type": "string"}, {"type": "null"}],
+            "default": null,
+            "title": "Target"
+          },
+          "minimum": {
+            "anyOf": [{"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,6})?$", "type": "string"}, {"type": "null"}],
+            "default": null,
+            "title": "Minimum"
+          },
+          "maximum": {
+            "anyOf": [{"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,6})?$", "type": "string"}, {"type": "null"}],
+            "default": null,
+            "title": "Maximum"
+          },
+          "tolerance": {
+            "anyOf": [{"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,6})?$", "type": "string"}, {"type": "null"}],
+            "default": null,
+            "description": "Допустимое отклонение от цели в тех же единицах",
+            "title": "Tolerance"
+          }
+        },
+        "title": "Nutrient",
+        "type": "object"
+      },
+      "Nutrition": {
+        "additionalProperties": false,
+        "properties": {
+          "calories_kcal": {"anyOf": [{"$ref": "#/$defs/Nutrient"}, {"type": "null"}], "default": null},
+          "protein_g": {"anyOf": [{"$ref": "#/$defs/Nutrient"}, {"type": "null"}], "default": null},
+          "fat_g": {"anyOf": [{"$ref": "#/$defs/Nutrient"}, {"type": "null"}], "default": null},
+          "carbs_g": {"anyOf": [{"$ref": "#/$defs/Nutrient"}, {"type": "null"}], "default": null}
+        },
+        "title": "Nutrition",
+        "type": "object"
+      },
+      "Settings": {
+        "additionalProperties": false,
+        "properties": {
+          "daily": {"anyOf": [{"$ref": "#/$defs/Nutrition"}, {"type": "null"}], "default": null},
+          "portion": {"anyOf": [{"$ref": "#/$defs/Nutrition"}, {"type": "null"}], "default": null},
+          "meals_per_day": {"anyOf": [{"$ref": "#/$defs/MealsPerDay"}, {"type": "null"}], "default": null},
+          "cooking_minutes_per_day": {"anyOf": [{"$ref": "#/$defs/CookingMinutes"}, {"type": "null"}], "default": null},
+          "budget_rub": {"anyOf": [{"$ref": "#/$defs/Budget"}, {"type": "null"}], "default": null}
+        },
+        "title": "Settings",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "settings": {"$ref": "#/$defs/Settings"},
+      "expected_revision": {"minimum": 0, "title": "Expected Revision", "type": "integer"},
+      "operation_key": {"title": "Operation Key", "type": "string"}
+    },
+    "required": ["settings", "expected_revision", "operation_key"],
+    "title": "set_nutrition_goalsArguments",
+    "type": "object"
+  },
   "get_meal": {
     "properties": {"meal_id": {"title": "Meal Id", "type": "string"}},
     "required": ["meal_id"],
