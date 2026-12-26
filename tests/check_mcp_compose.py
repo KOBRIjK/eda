@@ -4,6 +4,7 @@ import os
 import secrets
 import subprocess
 import sys
+from pathlib import Path
 
 
 def check_running(services):
@@ -59,6 +60,11 @@ def main():
         if name not in ('import-unitools', 'access-admin'):
             assert importer not in json.dumps(spec)
         assert 'import-unitools' not in spec.get('depends_on', {})
+    examples = Path('contracts/menu/v1/examples.json')
+    preview, = [v for v in config['access']['volumes'] if v['target'] == '/contracts/menu/v1/examples.json']
+    assert preview['type'] == 'bind' and preview['read_only']
+    assert not preview.get('bind', {}).get('create_host_path', False)
+    assert examples.is_file() and examples.samefile(preview['source'])
     job = config['import-unitools']
     assert job['profiles'] == ['tools'] and set(job['depends_on']) == {'postgres'}
     assert job['environment'] == dict(PGHOST='postgres', PGDATABASE='eda',
