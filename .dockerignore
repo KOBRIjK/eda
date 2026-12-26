@@ -40,6 +40,8 @@
 !meals-mcp/nutrition.py
 !meals-mcp/optimizer.py
 !meals-mcp/recipes.py
+!meals-mcp/variants.py
+!meals-mcp/variant_rules.json
 !meals-mcp/server.py
 !meals-mcp/test_optimizer.py
 !meals-mcp/test_server.py
@@ -89,6 +91,7 @@
 !tests/test_menu_preferences.py
 !tests/test_mcp_roles.py
 !tests/test_recipes.py
+!tests/test_variants.py
 !tests/test_shopping.py
 !tests/test_unitools.py
 !tests/test_packages.py
