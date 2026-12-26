@@ -18,6 +18,7 @@ COPY shared/eda_culinary.py /app/
 COPY shared/culinary/forms.csv shared/culinary/groups.csv shared/culinary/ingredients.csv /app/culinary/
 COPY shared/eda_mail.py shared/eda_registration.py /app/
 COPY shared/eda_menu_preferences.py shared/eda_menu_profile.py /app/
+COPY shared/eda_recipe_lines.py /app/
 COPY shared/eda_recipes.py shared/eda_unitools.py /app/
 COPY shared/eda_shopping.py /app/
 COPY yandex-lavka-mcp/scripts/import_cookies.py /sources/lavka/scripts/
@@ -38,6 +39,7 @@ COPY yandex-lavka-mcp/tests/*.py /tests/lavka/tests/
 COPY yandex-lavka-mcp/scripts/solve_captcha.py yandex-lavka-mcp/scripts/smoke.py /tests/lavka/scripts/
 COPY tests/test_stack.py tests/test_users.py tests/test_access.py tests/test_personal.py tests/test_lavka_owner.py /tests/
 COPY tests/test_culinary.py /tests/
+COPY tests/test_recipe_lines.py /tests/
 COPY tests/test_mcp_roles.py tests/test_local_mcp.py tests/test_unitools.py /tests/
 COPY tests/mcp_contract.py tests/mcp_inputs.json /tests/
 COPY contracts/menu/v1/schema.json contracts/menu/v1/examples.json /contracts/menu/v1/
