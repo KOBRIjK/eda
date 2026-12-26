@@ -273,6 +273,9 @@ def test_transfer_and_restart(database, monkeypatch):
     label = dict(calories_kcal='40', protein_g='10', fat_g='0', carbs_g='0', source='label')
     meals = [d.m.Meal(name='Lunch', ingredients=[d.m.Ingredient(name='A', grams='12', nutrition=label)])]
     meal = d.m.save_meals(meals, 'batch')['items'][0]
+    sample = json.loads(Path('/contracts/menu/v1/recipes.json').read_text(encoding='utf-8'))['oatmeal']
+    template = d.m.recipes.Recipe.model_validate(sample)
+    recipe = d.m.save_recipe(template, 'template')
     state = {'source': 'fixture'}
     eda_state.save_state('test_setting', state)
     eda_state.save_state('pantry_sqlite_import', {'digest': 'fixture'})
@@ -298,6 +301,8 @@ def test_transfer_and_restart(database, monkeypatch):
     assert d.p.receive_stock(inputs, 'batch', 'test')['already_applied']
     assert d.m.save_meals(meals, 'batch')['already_applied']
     assert d.m.get_meal(meal['id']) == meal
+    assert d.m.get_recipe(recipe['id'])['template'] == sample
+    assert d.m.save_recipe(template, 'template')['already_applied']
     assert eda_state.load_state('test_setting') == state
     with pytest.raises(ValueError):
         eda_state.save_state('test_setting', {}, only_if_absent=True)

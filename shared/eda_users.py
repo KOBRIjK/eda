@@ -8,8 +8,9 @@ import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row, tuple_row
 
-DATA_TABLES = ('stock', 'operations', 'events', 'meals', 'meal_ingredients',
+CORE_TABLES = ('stock', 'operations', 'events', 'meals', 'meal_ingredients',
                'meal_operations', 'connector_state')
+DATA_TABLES = (*CORE_TABLES, 'recipe_templates')
 _user = ContextVar[UUID | None]('eda_user', default=None)
 _request_db = ContextVar[str | None]('eda_request_db', default=None)
 
@@ -132,7 +133,7 @@ def bind_user(c) -> bool:
         protected = cur.execute("""
             SELECT bool_and(row_security_active(format('%%I.%%I', current_schema(), t)::regclass))
             FROM unnest(%s::text[]) AS names(t)
-        """, (['users', *DATA_TABLES],)).fetchone()[0]
+        """, (['users', *CORE_TABLES],)).fetchone()[0]
         if not protected:
             raise PermissionError('A restricted database role with row security is required')
         cur.execute("SELECT set_config('eda.user_id', %s, true)", (str(user_id),))
@@ -157,6 +158,23 @@ def lock_storage(cur):
     tables = sql.SQL(', ').join(map(sql.Identifier, DATA_TABLES))
     cur.execute("SET LOCAL lock_timeout = '30s'")
     cur.execute(sql.SQL('LOCK TABLE {} IN ACCESS EXCLUSIVE MODE').format(tables))
+
+
+def isolate_table(cur, name, key):
+    """Apply the same owner check during migration and later schema additions."""
+    cur.execute(sql.SQL("""
+        ALTER TABLE {table}
+            ADD COLUMN user_id UUID NOT NULL REFERENCES users(id)
+                DEFAULT NULLIF(current_setting('eda.user_id', true), '')::uuid,
+            DROP CONSTRAINT {pk},
+            ADD PRIMARY KEY (user_id, {key});
+        ALTER TABLE {table} ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE {table} FORCE ROW LEVEL SECURITY;
+        CREATE POLICY own_rows ON {table}
+            USING (user_id = (SELECT id FROM users WHERE is_active))
+            WITH CHECK (user_id = (SELECT id FROM users WHERE is_active))
+    """).format(table=sql.Identifier(name), pk=sql.Identifier(name + '_pkey'),
+                key=sql.SQL(key)))
 
 
 def install_user_schema(cur, runtime_role: str, *, owner: UUID | None = None):
@@ -197,22 +215,10 @@ def install_user_schema(cur, runtime_role: str, *, owner: UUID | None = None):
     keys = {
         'stock': 'id', 'operations': 'key', 'events': 'id',
         'meals': 'id', 'meal_ingredients': 'meal_id, position',
-        'meal_operations': 'key', 'connector_state': 'key',
+        'meal_operations': 'key', 'connector_state': 'key', 'recipe_templates': 'id',
     }
     for name, key in keys.items():
-        cur.execute(sql.SQL("""
-            ALTER TABLE {table}
-                ADD COLUMN user_id UUID NOT NULL REFERENCES users(id)
-                    DEFAULT NULLIF(current_setting('eda.user_id', true), '')::uuid,
-                DROP CONSTRAINT {pk},
-                ADD PRIMARY KEY (user_id, {key});
-            ALTER TABLE {table} ENABLE ROW LEVEL SECURITY;
-            ALTER TABLE {table} FORCE ROW LEVEL SECURITY;
-            CREATE POLICY own_rows ON {table}
-                USING (user_id = (SELECT id FROM users WHERE is_active))
-                WITH CHECK (user_id = (SELECT id FROM users WHERE is_active))
-        """).format(table=sql.Identifier(name), pk=sql.Identifier(name + '_pkey'),
-                    key=sql.SQL(key)))
+        isolate_table(cur, name, key)
     cur.execute("""
         ALTER TABLE events
             ADD FOREIGN KEY (user_id, operation_key) REFERENCES operations(user_id, key),

@@ -18,7 +18,11 @@ PANTRY = {
     'calculate_stock_nutrition': READ, 'receive_stock': RECEIVE,
     'change_stock': EDIT, 'set_stock_nutrition': EDIT,
 }
-MEALS = {'meals_status': READ, 'get_meal': READ, 'list_meals': READ, 'save_meals': EDIT}
+MEALS = {
+    'meals_status': READ, 'get_meal': READ, 'list_meals': READ, 'save_meals': EDIT,
+    'get_recipe': READ, 'list_recipes': READ, 'preview_recipe': READ,
+    'save_recipe': EDIT, 'save_recipe_portion': EDIT,
+}
 FATSECRET = {
     'search_foods': EXTERNAL_READ, 'get_food': EXTERNAL_READ, 'get_diary': EXTERNAL_READ,
     'get_weights': EXTERNAL_READ, 'add_food': ADD, 'delete_food': REPLACE, 'update_weight': REPLACE,

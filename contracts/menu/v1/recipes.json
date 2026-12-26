@@ -1,0 +1,330 @@
+{
+  "oatmeal": {
+    "schema_version": 1,
+    "name": "Овсянка с фруктами",
+    "protein_source": "молоко",
+    "side": "фрукты",
+    "cuisine": "домашняя",
+    "dish_type": "каша",
+    "method": "варка",
+    "taste": "сладкий",
+    "minutes": 15,
+    "instructions": "Сварить хлопья на молоке. Добавить нарезанные фрукты при подаче. Если выбраны орехи, посыпать ими кашу.",
+    "roles": [
+      {
+        "line_id": "grain",
+        "required": true,
+        "quantity": "50",
+        "unit": "g",
+        "min": "30",
+        "max": "90",
+        "step": "5",
+        "pinned": false,
+        "ratio": null,
+        "options": [
+          {
+            "option_id": "flakes",
+            "ingredient_id": "oats",
+            "group": "cereal-flakes",
+            "name": "Хлопья овсяные",
+            "state": "dry",
+            "weighing_basis": "before_cooking",
+            "food_id": "00000000-0000-4000-8000-000000000005",
+            "food_revision": 1,
+            "grams_per_unit": "1",
+            "nutrition": {"basis_quantity": "100", "unit": "g", "calories_kcal": "370", "protein_g": "13", "fat_g": "7", "carbs_g": "64", "source": "Тестовая карточка · Хлопья овсяные", "estimated": true}
+          }
+        ]
+      },
+      {
+        "line_id": "liquid",
+        "required": true,
+        "quantity": "180",
+        "unit": "ml",
+        "min": "90",
+        "max": "360",
+        "step": "10",
+        "pinned": false,
+        "ratio": {"to": "grain", "min": "3", "max": "4"},
+        "options": [
+          {
+            "option_id": "milk",
+            "ingredient_id": "cow-milk",
+            "group": "milk",
+            "name": "Молоко",
+            "state": "pasteurized",
+            "weighing_basis": "before_cooking",
+            "food_id": "00000000-0000-4000-8000-000000000006",
+            "food_revision": 1,
+            "grams_per_unit": "1.03",
+            "nutrition": {"basis_quantity": "100", "unit": "g", "calories_kcal": "52", "protein_g": "3", "fat_g": "2.5", "carbs_g": "4.7", "source": "Тестовая карточка · Молоко", "estimated": true}
+          }
+        ]
+      },
+      {
+        "line_id": "fruit",
+        "required": true,
+        "quantity": "80",
+        "unit": "g",
+        "min": "30",
+        "max": "180",
+        "step": "5",
+        "pinned": false,
+        "ratio": {"to": "grain", "min": "1", "max": "2"},
+        "options": [
+          {
+            "option_id": "apple",
+            "ingredient_id": "apple",
+            "group": "pome-fruit",
+            "name": "Яблоко без сердцевины",
+            "state": "fresh",
+            "weighing_basis": "as_served",
+            "food_id": "00000000-0000-4000-8000-000000000007",
+            "food_revision": 1,
+            "grams_per_unit": "1",
+            "nutrition": {"basis_quantity": "100", "unit": "g", "calories_kcal": "52", "protein_g": "0.3", "fat_g": "0.2", "carbs_g": "14", "source": "Тестовая карточка · Яблоко без сердцевины", "estimated": true}
+          },
+          {
+            "option_id": "pear",
+            "ingredient_id": "pear",
+            "group": "pome-fruit",
+            "name": "Груша без сердцевины",
+            "state": "fresh",
+            "weighing_basis": "as_served",
+            "food_id": "00000000-0000-4000-8000-000000000008",
+            "food_revision": 1,
+            "grams_per_unit": "1",
+            "nutrition": {"basis_quantity": "100", "unit": "g", "calories_kcal": "57", "protein_g": "0.4", "fat_g": "0.1", "carbs_g": "15", "source": "Тестовая карточка · Груша без сердцевины", "estimated": true}
+          }
+        ]
+      },
+      {
+        "line_id": "topping",
+        "required": false,
+        "quantity": "5",
+        "unit": "g",
+        "min": "0",
+        "max": "15",
+        "step": "5",
+        "pinned": false,
+        "ratio": null,
+        "options": [
+          {
+            "option_id": "walnut",
+            "ingredient_id": "walnut",
+            "group": "nuts",
+            "name": "Ядро грецкого ореха",
+            "state": "dried",
+            "weighing_basis": "as_served",
+            "food_id": "00000000-0000-4000-8000-000000000009",
+            "food_revision": 1,
+            "grams_per_unit": "1",
+            "nutrition": {"basis_quantity": "100", "unit": "g", "calories_kcal": "654", "protein_g": "15", "fat_g": "65", "carbs_g": "14", "source": "Тестовая карточка · Ядро грецкого ореха", "estimated": true}
+          }
+        ]
+      }
+    ]
+  },
+  "omelet": {
+    "schema_version": 1,
+    "name": "Омлет с овощами",
+    "protein_source": "яйцо",
+    "side": "овощи",
+    "cuisine": "домашняя",
+    "dish_type": "омлет",
+    "method": "жарка",
+    "taste": "несладкий",
+    "minutes": 15,
+    "instructions": "Нарезать овощи и обжарить на масле. Взбить яйца, залить овощи и готовить под крышкой до готовности.",
+    "roles": [
+      {
+        "line_id": "protein",
+        "required": true,
+        "quantity": "2",
+        "unit": "pcs",
+        "min": "1",
+        "max": "4",
+        "step": "1",
+        "pinned": false,
+        "ratio": null,
+        "options": [
+          {
+            "option_id": "egg-weighed",
+            "ingredient_id": "egg",
+            "group": "eggs",
+            "name": "Яйцо без скорлупы",
+            "state": "raw",
+            "weighing_basis": "before_cooking",
+            "food_id": "00000000-0000-4000-8000-000000000003",
+            "food_revision": 1,
+            "grams_per_unit": "50",
+            "nutrition": {"basis_quantity": "100", "unit": "g", "calories_kcal": "143", "protein_g": "12.6", "fat_g": "9.5", "carbs_g": "0.7", "source": "Тестовая карточка · Яйцо без скорлупы", "estimated": true}
+          }
+        ]
+      },
+      {
+        "line_id": "vegetables",
+        "required": true,
+        "quantity": "100",
+        "unit": "g",
+        "min": "40",
+        "max": "280",
+        "step": "10",
+        "pinned": false,
+        "ratio": {"to": "protein", "min": "40", "max": "70"},
+        "options": [
+          {
+            "option_id": "pepper",
+            "ingredient_id": "bell-pepper",
+            "group": "vegetables",
+            "name": "Перец сладкий без семян",
+            "state": "raw",
+            "weighing_basis": "before_cooking",
+            "food_id": "00000000-0000-4000-8000-000000000010",
+            "food_revision": 1,
+            "grams_per_unit": "1",
+            "nutrition": {"basis_quantity": "100", "unit": "g", "calories_kcal": "27", "protein_g": "1", "fat_g": "0.2", "carbs_g": "6", "source": "Тестовая карточка · Перец сладкий без семян", "estimated": true}
+          },
+          {
+            "option_id": "tomato",
+            "ingredient_id": "tomato",
+            "group": "vegetables",
+            "name": "Томат",
+            "state": "raw",
+            "weighing_basis": "before_cooking",
+            "food_id": "00000000-0000-4000-8000-000000000011",
+            "food_revision": 1,
+            "grams_per_unit": "1",
+            "nutrition": {"basis_quantity": "100", "unit": "g", "calories_kcal": "18", "protein_g": "0.9", "fat_g": "0.2", "carbs_g": "3.9", "source": "Тестовая карточка · Томат", "estimated": true}
+          }
+        ]
+      },
+      {
+        "line_id": "fat",
+        "required": true,
+        "quantity": "10",
+        "unit": "g",
+        "min": "0",
+        "max": "15",
+        "step": "1",
+        "pinned": true,
+        "ratio": null,
+        "options": [
+          {
+            "option_id": "oil",
+            "ingredient_id": "sunflower-oil",
+            "group": "vegetable-oil",
+            "name": "Масло подсолнечное",
+            "state": "refined",
+            "weighing_basis": "before_cooking",
+            "food_id": "00000000-0000-4000-8000-000000000004",
+            "food_revision": 1,
+            "grams_per_unit": "1",
+            "nutrition": {"basis_quantity": "100", "unit": "g", "calories_kcal": "900", "protein_g": "0", "fat_g": "100", "carbs_g": "0", "source": "Тестовая карточка · Масло подсолнечное", "estimated": true}
+          }
+        ]
+      }
+    ]
+  },
+  "poultry": {
+    "schema_version": 1,
+    "name": "Птица с гарниром",
+    "protein_source": "птица",
+    "side": "рис",
+    "cuisine": "домашняя",
+    "dish_type": "второе блюдо",
+    "method": "запекание и варка",
+    "taste": "несладкий",
+    "minutes": 40,
+    "instructions": "Взвесить филе до запекания и запечь его до готовности. Взвесить сухую крупу, отварить и подать с птицей. По желанию добавить зелень.",
+    "roles": [
+      {
+        "line_id": "protein",
+        "required": true,
+        "quantity": "150",
+        "unit": "g",
+        "min": "100",
+        "max": "250",
+        "step": "10",
+        "pinned": false,
+        "ratio": null,
+        "options": [
+          {
+            "option_id": "chicken",
+            "ingredient_id": "chicken-breast",
+            "group": "poultry",
+            "name": "Куриное филе",
+            "state": "raw",
+            "weighing_basis": "before_cooking",
+            "food_id": "00000000-0000-4000-8000-000000000012",
+            "food_revision": 1,
+            "grams_per_unit": "1",
+            "nutrition": {"basis_quantity": "100", "unit": "g", "calories_kcal": "120", "protein_g": "23", "fat_g": "2.5", "carbs_g": "0", "source": "Тестовая карточка · Куриное филе", "estimated": true}
+          },
+          {
+            "option_id": "turkey",
+            "ingredient_id": "turkey-breast",
+            "group": "poultry",
+            "name": "Филе индейки",
+            "state": "raw",
+            "weighing_basis": "before_cooking",
+            "food_id": "00000000-0000-4000-8000-000000000013",
+            "food_revision": 1,
+            "grams_per_unit": "1",
+            "nutrition": {"basis_quantity": "100", "unit": "g", "calories_kcal": "114", "protein_g": "24", "fat_g": "1.5", "carbs_g": "0", "source": "Тестовая карточка · Филе индейки", "estimated": true}
+          }
+        ]
+      },
+      {
+        "line_id": "side",
+        "required": true,
+        "quantity": "60",
+        "unit": "g",
+        "min": "30",
+        "max": "120",
+        "step": "5",
+        "pinned": false,
+        "ratio": {"to": "protein", "min": "0.3", "max": "0.5"},
+        "options": [
+          {
+            "option_id": "dry",
+            "ingredient_id": "rice",
+            "group": "grain",
+            "name": "Рис сухой",
+            "state": "dry",
+            "weighing_basis": "before_cooking",
+            "food_id": "00000000-0000-4000-8000-000000000001",
+            "food_revision": 2,
+            "grams_per_unit": "1",
+            "nutrition": {"basis_quantity": "100", "unit": "g", "calories_kcal": "350", "protein_g": "7.2", "fat_g": "0.8", "carbs_g": "78.5", "source": "Тестовая карточка · Рис сухой", "estimated": true}
+          }
+        ]
+      },
+      {
+        "line_id": "herbs",
+        "required": false,
+        "quantity": "5",
+        "unit": "g",
+        "min": "0",
+        "max": "15",
+        "step": "1",
+        "pinned": false,
+        "ratio": null,
+        "options": [
+          {
+            "option_id": "dill",
+            "ingredient_id": "dill",
+            "group": "herbs",
+            "name": "Укроп",
+            "state": "fresh",
+            "weighing_basis": "as_served",
+            "food_id": "00000000-0000-4000-8000-000000000014",
+            "food_revision": 1,
+            "grams_per_unit": "1",
+            "nutrition": {"basis_quantity": "100", "unit": "g", "calories_kcal": "43", "protein_g": "3.5", "fat_g": "1.1", "carbs_g": "7", "source": "Тестовая карточка · Укроп", "estimated": true}
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -22,7 +22,7 @@ COPY shared/eda_recipe_lines.py /app/
 COPY shared/eda_recipes.py shared/eda_unitools.py /app/
 COPY shared/eda_shopping.py /app/
 COPY yandex-lavka-mcp/scripts/import_cookies.py /sources/lavka/scripts/
-COPY meals-mcp/server.py meals-mcp/nutrition.py meals-mcp/backfill.py /app/meals/
+COPY meals-mcp/server.py meals-mcp/nutrition.py meals-mcp/backfill.py meals-mcp/recipes.py /app/meals/
 COPY meals-mcp/cp_sat.py meals-mcp/optimizer.py /app/meals/
 USER app
 CMD ["python", "/app/pantry/server.py"]
@@ -42,8 +42,9 @@ COPY tests/test_culinary.py /tests/
 COPY tests/test_recipe_lines.py /tests/
 COPY tests/test_mcp_roles.py tests/test_local_mcp.py tests/test_unitools.py /tests/
 COPY tests/mcp_contract.py tests/mcp_inputs.json /tests/
-COPY contracts/menu/v1/schema.json contracts/menu/v1/examples.json /contracts/menu/v1/
+COPY contracts/menu/v1/schema.json contracts/menu/v1/examples.json contracts/menu/v1/recipes.json /contracts/menu/v1/
 COPY tests/test_menu_contract.py tests/test_menu_preferences.py /tests/
+COPY tests/test_recipes.py /tests/
 COPY tests/test_shopping.py /tests/
 COPY meals-mcp/test_server.py /tests/meals/test_server.py
 COPY meals-mcp/test_optimizer.py /tests/meals/test_optimizer.py

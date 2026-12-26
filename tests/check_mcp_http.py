@@ -10,7 +10,8 @@ from eda_local_mcp import local_token
 
 SERVICES = {
     'pantry': (8002, {'receive_stock'}, 'pantry_status'),
-    'meals': (8003, {'save_meals'}, 'meals_status'),
+    'meals': (8003, {'save_meals', 'get_recipe', 'list_recipes', 'save_recipe',
+                     'preview_recipe', 'save_recipe_portion'}, 'meals_status'),
     'fatsecret': (8001, {'get_diary', 'get_weights', 'update_weight'}, None),
     'lavka': (8000, {'view_cart', 'add_to_cart', 'active_orders', 'order_history', 'get_order'}, 'lavka_status'),
 }

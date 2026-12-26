@@ -73,6 +73,9 @@ def test_logins_are_restricted_before_application_code(database):
                 denied(c, 'SELECT * FROM events')
             if service != 'meals':
                 denied(c, 'SELECT * FROM meals')
+                denied(c, 'SELECT * FROM recipe_templates')
+            else:
+                denied(c, 'DELETE FROM recipe_templates')
             if service in ('pantry', 'meals'):
                 denied(c, 'SELECT * FROM connector_state')
             else:

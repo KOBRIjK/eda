@@ -376,6 +376,211 @@
     "title": "save_mealsArguments",
     "type": "object"
   },
+  "get_recipe": {
+    "properties": {"recipe_id": {"title": "Recipe Id", "type": "string"}},
+    "required": ["recipe_id"],
+    "title": "get_recipeArguments",
+    "type": "object"
+  },
+  "list_recipes": {
+    "properties": {
+      "query": {"default": "", "title": "Query", "type": "string"},
+      "limit": {"default": 20, "title": "Limit", "type": "integer"},
+      "offset": {"default": 0, "title": "Offset", "type": "integer"}
+    },
+    "title": "list_recipesArguments",
+    "type": "object"
+  },
+  "save_recipe": {
+    "$defs": {
+      "Nutrition": {
+        "additionalProperties": false,
+        "properties": {
+          "basis_quantity": {"const": "100", "default": "100", "title": "Basis Quantity", "type": "string"},
+          "unit": {"const": "g", "default": "g", "title": "Unit", "type": "string"},
+          "calories_kcal": {"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,6})?$", "title": "Calories Kcal", "type": "string"},
+          "protein_g": {"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,6})?$", "title": "Protein G", "type": "string"},
+          "fat_g": {"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,6})?$", "title": "Fat G", "type": "string"},
+          "carbs_g": {"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,6})?$", "title": "Carbs G", "type": "string"},
+          "source": {"maxLength": 2000, "minLength": 1, "title": "Source", "type": "string"},
+          "estimated": {"title": "Estimated", "type": "boolean"}
+        },
+        "required": ["calories_kcal", "protein_g", "fat_g", "carbs_g", "source", "estimated"],
+        "title": "Nutrition",
+        "type": "object"
+      },
+      "Option": {
+        "additionalProperties": false,
+        "description": "One allowed combination of ingredient, group, state and weighing basis.",
+        "properties": {
+          "option_id": {"maxLength": 200, "minLength": 1, "pattern": "\\S", "title": "Option Id", "type": "string"},
+          "ingredient_id": {"maxLength": 200, "minLength": 1, "pattern": "\\S", "title": "Ingredient Id", "type": "string"},
+          "group": {"maxLength": 200, "minLength": 1, "pattern": "\\S", "title": "Group", "type": "string"},
+          "name": {"maxLength": 200, "minLength": 1, "pattern": "\\S", "title": "Name", "type": "string"},
+          "state": {"maxLength": 200, "minLength": 1, "pattern": "\\S", "title": "State", "type": "string"},
+          "weighing_basis": {
+            "enum": ["before_cooking", "after_cooking", "as_served"],
+            "title": "Weighing Basis",
+            "type": "string"
+          },
+          "food_id": {"format": "uuid", "title": "Food Id", "type": "string"},
+          "food_revision": {"minimum": 1, "title": "Food Revision", "type": "integer"},
+          "grams_per_unit": {"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,6})?$", "title": "Grams Per Unit", "type": "string"},
+          "nutrition": {"$ref": "#/$defs/Nutrition"}
+        },
+        "required": [
+          "option_id",
+          "ingredient_id",
+          "group",
+          "name",
+          "state",
+          "weighing_basis",
+          "food_id",
+          "food_revision",
+          "grams_per_unit",
+          "nutrition"
+        ],
+        "title": "Option",
+        "type": "object"
+      },
+      "Ratio": {
+        "additionalProperties": false,
+        "description": "Units of this role per one native unit of the reference role.",
+        "properties": {
+          "to": {"maxLength": 200, "minLength": 1, "pattern": "\\S", "title": "To", "type": "string"},
+          "min": {"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,6})?$", "title": "Min", "type": "string"},
+          "max": {"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,6})?$", "title": "Max", "type": "string"}
+        },
+        "required": ["to", "min", "max"],
+        "title": "Ratio",
+        "type": "object"
+      },
+      "Recipe": {
+        "additionalProperties": false,
+        "properties": {
+          "schema_version": {"const": 1, "default": 1, "title": "Schema Version", "type": "integer"},
+          "name": {"maxLength": 200, "minLength": 1, "pattern": "\\S", "title": "Name", "type": "string"},
+          "protein_source": {"maxLength": 200, "minLength": 1, "pattern": "\\S", "title": "Protein Source", "type": "string"},
+          "side": {"maxLength": 200, "minLength": 1, "pattern": "\\S", "title": "Side", "type": "string"},
+          "cuisine": {"maxLength": 200, "minLength": 1, "pattern": "\\S", "title": "Cuisine", "type": "string"},
+          "dish_type": {"maxLength": 200, "minLength": 1, "pattern": "\\S", "title": "Dish Type", "type": "string"},
+          "method": {"maxLength": 200, "minLength": 1, "pattern": "\\S", "title": "Method", "type": "string"},
+          "taste": {"maxLength": 200, "minLength": 1, "pattern": "\\S", "title": "Taste", "type": "string"},
+          "minutes": {"maximum": 10080, "minimum": 1, "title": "Minutes", "type": "integer"},
+          "instructions": {"maxLength": 8000, "minLength": 1, "title": "Instructions", "type": "string"},
+          "roles": {"items": {"$ref": "#/$defs/Role"}, "maxItems": 50, "minItems": 1, "title": "Roles", "type": "array"}
+        },
+        "required": [
+          "name",
+          "protein_source",
+          "side",
+          "cuisine",
+          "dish_type",
+          "method",
+          "taste",
+          "minutes",
+          "instructions",
+          "roles"
+        ],
+        "title": "Recipe",
+        "type": "object"
+      },
+      "Role": {
+        "additionalProperties": false,
+        "properties": {
+          "line_id": {"maxLength": 200, "minLength": 1, "pattern": "\\S", "title": "Line Id", "type": "string"},
+          "required": {"title": "Required", "type": "boolean"},
+          "quantity": {"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,6})?$", "title": "Quantity", "type": "string"},
+          "unit": {"enum": ["g", "ml", "pcs", "pack"], "title": "Unit", "type": "string"},
+          "min": {"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,6})?$", "title": "Min", "type": "string"},
+          "max": {"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,6})?$", "title": "Max", "type": "string"},
+          "step": {"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,6})?$", "title": "Step", "type": "string"},
+          "pinned": {"title": "Pinned", "type": "boolean"},
+          "ratio": {"anyOf": [{"$ref": "#/$defs/Ratio"}, {"type": "null"}], "default": null},
+          "options": {
+            "description": "Первый вариант — базовый",
+            "items": {"$ref": "#/$defs/Option"},
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Options",
+            "type": "array"
+          }
+        },
+        "required": ["line_id", "required", "quantity", "unit", "min", "max", "step", "pinned", "options"],
+        "title": "Role",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "template": {"$ref": "#/$defs/Recipe"},
+      "operation_key": {"title": "Operation Key", "type": "string"},
+      "recipe_id": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Recipe Id"},
+      "expected_revision": {"anyOf": [{"type": "integer"}, {"type": "null"}], "default": null, "title": "Expected Revision"}
+    },
+    "required": ["template", "operation_key"],
+    "title": "save_recipeArguments",
+    "type": "object"
+  },
+  "preview_recipe": {
+    "$defs": {
+      "Selection": {
+        "additionalProperties": false,
+        "properties": {
+          "line_id": {"maxLength": 200, "minLength": 1, "pattern": "\\S", "title": "Line Id", "type": "string"},
+          "option_id": {"maxLength": 200, "minLength": 1, "pattern": "\\S", "title": "Option Id", "type": "string"},
+          "quantity": {"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,6})?$", "title": "Quantity", "type": "string"},
+          "unit": {"enum": ["g", "ml", "pcs", "pack"], "title": "Unit", "type": "string"}
+        },
+        "required": ["line_id", "option_id", "quantity", "unit"],
+        "title": "Selection",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "recipe_id": {"title": "Recipe Id", "type": "string"},
+      "expected_revision": {"title": "Expected Revision", "type": "integer"},
+      "items": {
+        "anyOf": [{"items": {"$ref": "#/$defs/Selection"}, "type": "array"}, {"type": "null"}],
+        "default": null,
+        "title": "Items"
+      }
+    },
+    "required": ["recipe_id", "expected_revision"],
+    "title": "preview_recipeArguments",
+    "type": "object"
+  },
+  "save_recipe_portion": {
+    "$defs": {
+      "Selection": {
+        "additionalProperties": false,
+        "properties": {
+          "line_id": {"maxLength": 200, "minLength": 1, "pattern": "\\S", "title": "Line Id", "type": "string"},
+          "option_id": {"maxLength": 200, "minLength": 1, "pattern": "\\S", "title": "Option Id", "type": "string"},
+          "quantity": {"pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,6})?$", "title": "Quantity", "type": "string"},
+          "unit": {"enum": ["g", "ml", "pcs", "pack"], "title": "Unit", "type": "string"}
+        },
+        "required": ["line_id", "option_id", "quantity", "unit"],
+        "title": "Selection",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "recipe_id": {"title": "Recipe Id", "type": "string"},
+      "expected_revision": {"title": "Expected Revision", "type": "integer"},
+      "operation_key": {"title": "Operation Key", "type": "string"},
+      "items": {
+        "anyOf": [{"items": {"$ref": "#/$defs/Selection"}, "type": "array"}, {"type": "null"}],
+        "default": null,
+        "title": "Items"
+      },
+      "grams": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Grams"},
+      "date": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Date"},
+      "meal": {"default": "", "title": "Meal", "type": "string"}
+    },
+    "required": ["recipe_id", "expected_revision", "operation_key"],
+    "title": "save_recipe_portionArguments",
+    "type": "object"
+  },
   "lavka_status": {"properties": {}, "title": "lavka_statusArguments", "type": "object"},
   "set_location": {
     "properties": {
